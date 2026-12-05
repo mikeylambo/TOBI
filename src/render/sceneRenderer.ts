@@ -76,7 +76,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const sun = new THREE.DirectionalLight(0xfff5e0, 1.55);
   sun.position.set(10, 18, 6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(512, 512);
   sun.shadow.camera.near = 2;
   sun.shadow.camera.far = 45;
   const d = 14;
@@ -89,7 +89,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   scene.add(sun.target);
 
   // Water plane
-  const waterGeo = new THREE.PlaneGeometry(90, 260, 28, 64);
+  const waterGeo = new THREE.PlaneGeometry(90, 260, 16, 36);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({
     color: BIOME_PALETTES.ford.water,

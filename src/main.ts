@@ -205,26 +205,30 @@ window.__GAME = {
   selectRun: (mode, crossingId, seed, chaosKeys = false) =>
     startRun(mode, crossingId, chaosKeys, seed),
   step: (frames: number) => {
+    let allEvents: SimEvent[] = [];
+    let lastFrame: InputFrame | null = null;
     for (let i = 0; i < frames; i++) {
       const { events, frame } = stepFixedTick();
-      renderer.render(
-        engine.getState(),
-        events,
-        (s) => inputManager.getGlyphLabel(s),
-        TUNING.DT,
-        saveData.settings.reducedMotion
-      );
-      screenController.update(
-        engine.getState(),
-        events,
-        saveData,
-        frame.activeDevice,
-        (s) => inputManager.getGlyphLabel(s),
-        frame.controllerDisconnected,
-        debugEnabled,
-        TUNING.DT
-      );
+      if (events.length > 0) allEvents = allEvents.concat(events);
+      lastFrame = frame;
     }
+    renderer.render(
+      engine.getState(),
+      allEvents,
+      (s) => inputManager.getGlyphLabel(s),
+      TUNING.DT * Math.max(1, frames),
+      saveData.settings.reducedMotion
+    );
+    screenController.update(
+      engine.getState(),
+      allEvents,
+      saveData,
+      lastFrame?.activeDevice ?? inputManager.getActiveDevice(),
+      (s) => inputManager.getGlyphLabel(s),
+      lastFrame?.controllerDisconnected ?? false,
+      debugEnabled,
+      TUNING.DT * Math.max(1, frames)
+    );
   },
 };
 

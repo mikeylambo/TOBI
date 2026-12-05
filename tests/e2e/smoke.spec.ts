@@ -1,0 +1,108 @@
+import { test, expect } from '@playwright/test';
+
+const SLOT_TO_KEY: Record<string, string> = {
+  L0: 'a',
+  L1: 's',
+  L2: 'd',
+  L3: 'f',
+  R0: 'j',
+  R1: 'k',
+  R2: 'l',
+  R3: ';',
+};
+
+test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-Mash Splash → Clear → Retry', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/');
+
+  // 1. Title → Hub → Start Calm Ford
+  await expect(page.locator('[data-screen="title"]')).toBeVisible();
+  await page.click('#btn-enter');
+  await expect(page.locator('[data-screen="hub"]')).toBeVisible();
+  await page.click('#btn-start');
+  await expect(page.locator('[data-screen="playing"]')).toBeVisible();
+
+  // Helper to get next stone slot and a guaranteed wrong key
+  const getNextInfo = async () =>
+    page.evaluate(() => {
+      const g = (window as unknown as { __GAME: { getState: () => any } }).__GAME;
+      const st = g.getState();
+      const cur =
+        st.currentStoneId === null
+          ? null
+          : st.graph.stones.find((n: any) => n.id === st.currentStoneId);
+      const next =
+        cur === null
+          ? st.graph.stones[0]
+          : st.graph.stones.find((n: any) => n.id === cur.nextIds[0]);
+      const allowed =
+        cur === null
+          ? [st.graph.stones[0].slot]
+          : cur.nextIds.map((id: number) => st.graph.stones.find((n: any) => n.id === id).slot);
+      return { playerState: st.playerState, nextSlot: next?.slot ?? null, allowed };
+    });
+
+  const stepFrames = async (n: number) => {
+    await page.evaluate((frames) => {
+      (window as unknown as { __GAME: { step: (f: number) => void } }).__GAME.step(frames);
+    }, n);
+  };
+
+  // Step onto Stone 0
+  let info = await getNextInfo();
+  await page.keyboard.press(SLOT_TO_KEY[info.nextSlot]);
+  await stepFrames(22);
+  info = await getNextInfo();
+  expect(info.playerState).toBe('Grounded');
+
+  // 2. Trigger Wobble + Composure Recovery
+  const wrongSlot = Object.keys(SLOT_TO_KEY).find((k) => !info.allowed.includes(k))!;
+  await page.keyboard.press(SLOT_TO_KEY[wrongSlot]);
+  await stepFrames(2);
+  expect((await getNextInfo()).playerState).toBe('Wobbling');
+
+  // Recover with clean correct key
+  await page.keyboard.press(SLOT_TO_KEY[info.nextSlot]);
+  await stepFrames(22);
+  expect((await getNextInfo()).playerState).toBe('Grounded');
+
+  // 3. Trigger Panic-Mash Splash → Auto-Reset to BankIdle
+  info = await getNextInfo();
+  const wrong2 = Object.keys(SLOT_TO_KEY).find((k) => !info.allowed.includes(k))!;
+  await page.keyboard.press(SLOT_TO_KEY[wrong2]);
+  await stepFrames(2);
+  await page.keyboard.press(SLOT_TO_KEY[wrong2]);
+  await stepFrames(2);
+  expect((await getNextInfo()).playerState).toBe('Falling');
+
+  // Wait past SPLASH_RESET_DELAY (0.75s = 45 frames)
+  await stepFrames(50);
+  expect((await getNextInfo()).playerState).toBe('BankIdle');
+
+  // 4. Complete the entire Calm Ford crossing cleanly
+  for (let i = 0; i < 30; i++) {
+    info = await getNextInfo();
+    if (info.playerState === 'Cleared') break;
+    if (info.nextSlot) {
+      await page.keyboard.press(SLOT_TO_KEY[info.nextSlot]);
+      await stepFrames(22);
+    }
+  }
+
+  expect((await getNextInfo()).playerState).toBe('Cleared');
+  await expect(page.locator('[data-screen="results"]')).toBeVisible();
+
+  // 5. Click Retry and confirm clean reset
+  await page.click('#btn-retry-res');
+  await expect(page.locator('[data-screen="playing"]')).toBeVisible();
+  expect((await getNextInfo()).playerState).toBe('BankIdle');
+
+  expect(errors).toEqual([]);
+});
