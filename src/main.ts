@@ -188,9 +188,14 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
               maxFlow: ev.maxFlow,
             });
           }
-          screenController.setScreen('results');
-          inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
         }
+      }
+
+      // Let the player savor the heroic victory leap + Torii fireworks before showing Results
+      const stAfter = engine.getState();
+      if (stAfter.playerState === 'Cleared' && stAfter.clearTimer >= 1.35) {
+        screenController.setScreen('results');
+        inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
       }
     }
   } else if (screen === 'paused') {

@@ -64,6 +64,7 @@ function makeInitialState(cfg: EngineConfig): GameState {
     sinkElapsed: 0,
     leapTimer: 0,
     splashTimer: 0,
+    clearTimer: 0,
     fallVelY: 0,
     elapsedTime: 0,
     timeSinceLastStep: 0,
@@ -236,9 +237,13 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       isShortcut: stone.isShortcut,
     });
 
-    // Check Crossing Clear for discrete crossings
+    // Check Crossing Clear for discrete crossings → launch heroic leap onto far-bank Torii platform
     if (state.crossingId !== 'endless' && stone.nextIds.length === 0) {
       state.playerState = 'Cleared';
+      state.clearTimer = 0;
+      state.arcStartX = stone.x;
+      state.arcStartY = stone.y;
+      state.arcStartZ = stone.z;
       state.score += TUNING.SCORE_CLEAR + (state.dryshod ? TUNING.SCORE_DRYSHOD : 0);
       events.push({
         type: 'CROSSING_CLEAR',
@@ -642,6 +647,32 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     }
 
     if (state.playerState === 'Cleared') {
+      const prevTimer = state.clearTimer;
+      state.clearTimer += TUNING.DT;
+      const leapDur = 0.55;
+      const targetX = 0;
+      const targetY = state.graph.finishY + 1.32;
+      const targetZ = state.graph.finishZ + 3.2;
+      const t = Math.min(1, state.clearTimer / leapDur);
+      const ease = 1 - (1 - t) * (1 - t);
+      state.arcProgress = t;
+      state.playerX = state.arcStartX + (targetX - state.arcStartX) * ease;
+      state.playerZ = state.arcStartZ + (targetZ - state.arcStartZ) * ease;
+      state.playerY =
+        state.arcStartY + (targetY - state.arcStartY) * t + Math.sin(t * Math.PI) * 1.55;
+
+      if (prevTimer < leapDur && state.clearTimer >= leapDur) {
+        state.playerX = targetX;
+        state.playerY = targetY;
+        state.playerZ = targetZ;
+        events.push({
+          type: 'VICTORY_LAND',
+          x: targetX,
+          y: targetY,
+          z: targetZ,
+          dryshod: state.dryshod,
+        });
+      }
       return events;
     }
 

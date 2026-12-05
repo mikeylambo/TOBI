@@ -202,10 +202,26 @@ export function createRunnerMesh(): RunnerRig {
       leftLeg.rotation.x = Math.sin(animTime * 20) * 0.8;
       rightLeg.rotation.x = -Math.sin(animTime * 20) * 0.8;
     } else if (state.playerState === 'Cleared') {
-      const bounce = Math.abs(Math.sin(animTime * 6.5)) * 0.22;
-      bodyPivot.position.y = bounce;
-      leftArm.rotation.z = 2.5;
-      rightArm.rotation.z = -2.5;
+      if (state.clearTimer < 0.55) {
+        // Heroic airborne victory leap toward the Torii platform
+        const t = state.arcProgress;
+        bodyPivot.rotation.x = 0.36 * (1 - t);
+        const stretch = 1 + Math.sin(t * Math.PI) * 0.16;
+        bodyPivot.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        leftArm.rotation.z = 1.9;
+        rightArm.rotation.z = -1.9;
+        leftLeg.rotation.x = 0.55;
+        rightLeg.rotation.x = -0.65;
+        scarfTail.rotation.x = 0.65;
+      } else {
+        // Joyful celebratory fist-pump hop under the Torii gate
+        const ct = state.clearTimer - 0.55;
+        const bounce = Math.abs(Math.sin(ct * 7.2)) * 0.28;
+        bodyPivot.position.y = bounce;
+        bodyPivot.rotation.y = Math.PI + Math.sin(ct * 2.5) * 0.25;
+        leftArm.rotation.z = 2.6 + Math.sin(ct * 14) * 0.18;
+        rightArm.rotation.z = -2.6 - Math.sin(ct * 14) * 0.18;
+      }
     }
   };
 

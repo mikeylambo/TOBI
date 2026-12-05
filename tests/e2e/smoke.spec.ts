@@ -97,6 +97,8 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   }
 
   expect((await getNextInfo()).playerState).toBe('Cleared');
+  // Advance past the 1.35s victory leap + Torii celebration window
+  await stepFrames(85);
   await expect(page.locator('[data-screen="results"]')).toBeVisible();
 
   // 5. Click Retry and confirm clean reset

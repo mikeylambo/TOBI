@@ -165,9 +165,21 @@ export function createAudioEngine(): AudioEngine {
         noteStep = 0;
       } else if (ev.type === 'CROSSING_CLEAR') {
         duckAmbient(ctx);
-        playTone(ctx, 523.25, 0.65, 'sine', 0.28);
-        playTone(ctx, 659.25, 0.75, 'triangle', 0.22);
-        playTone(ctx, 783.99, 0.85, 'sine', 0.2);
+        // Ascending Japanese pentatonic launch arpeggio
+        const ac = ctx;
+        const notes = [392.0, 440.0, 523.25, 659.25, 783.99];
+        notes.forEach((hz, idx) => {
+          setTimeout(() => {
+            playTone(ac, hz, 0.36, 'triangle', 0.24);
+          }, idx * 75);
+        });
+      } else if (ev.type === 'VICTORY_LAND') {
+        // Resonant temple bell / warm triumphant chord on Torii platform touchdown
+        playTone(ctx, 261.63, 1.2, 'sine', 0.32);
+        playTone(ctx, 523.25, 1.0, 'triangle', 0.26);
+        playTone(ctx, 659.25, 1.1, 'sine', 0.22);
+        playTone(ctx, 783.99, 1.15, 'sine', 0.2);
+        playTone(ctx, 1046.5, 0.9, 'sine', 0.15);
       }
     }
   };

@@ -394,6 +394,9 @@ export function createScreenController(
       } else if (ev.type === 'LAND' && ev.flowMultiplier === 4) {
         calloutText = 'FLOW ×4!';
         calloutTimer = 0.65;
+      } else if (ev.type === 'VICTORY_LAND') {
+        calloutText = ev.dryshod ? 'DRYSHOD!!' : 'CROSSED!!';
+        calloutTimer = 1.2;
       }
     }
     if (calloutTimer > 0) {

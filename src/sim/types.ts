@@ -75,6 +75,7 @@ export type SimEvent =
   | { type: 'COMPOSED_SAVE'; stoneId: number }
   | { type: 'SPLASH'; reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss'; isSky: boolean; x: number; y: number; z: number }
   | { type: 'CROSSING_CLEAR'; timeSec: number; score: number; dryshod: boolean; maxFlow: number }
+  | { type: 'VICTORY_LAND'; x: number; y: number; z: number; dryshod: boolean }
   | { type: 'RESET' };
 
 export interface GameState {
@@ -106,6 +107,7 @@ export interface GameState {
   sinkElapsed: number;
   leapTimer: number;
   splashTimer: number;
+  clearTimer: number;
   fallVelY: number;
   elapsedTime: number;
   timeSinceLastStep: number;

@@ -53,6 +53,11 @@ describe('GameEngine — Flow & Stride modes', () => {
     expect(final.dryshod).toBe(true);
     expect(final.wobbleCount).toBe(0);
     expect(final.score).toBeGreaterThan(2000);
+
+    // Stepping 40 frames after Cleared leaps the runner onto the far-bank Torii platform
+    for (let i = 0; i < 40; i++) engine.step(emptyInput());
+    expect(engine.getState().playerZ).toBeGreaterThanOrEqual(final.graph.finishZ);
+    expect(engine.getState().playerY).toBeGreaterThan(final.graph.finishY + 0.8);
   });
 
   it('triggers Wobbling on wrong press and recovers cleanly with COMPOSED_SAVE on correct press', () => {

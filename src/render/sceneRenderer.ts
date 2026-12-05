@@ -739,6 +739,31 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
   };
 
+  const spawnVictoryCelebration = (x: number, y: number, z: number, dryshod: boolean): void => {
+    spawnRing(x, y, z, dryshod ? 0xffdd66 : 0xffffff, 4.4, 0.85);
+    spawnRing(x, y + 0.08, z, 0xff9eb5, 3.2, 0.7);
+    spawnRing(x, y + 0.16, z, 0x27c4d4, 2.2, 0.55);
+
+    const colors = [0xffd166, 0xff9eb5, 0xfff8ef, 0x27c4d4, 0xff7b54];
+    const geo = new THREE.DodecahedronGeometry(0.13, 0);
+    for (let i = 0; i < 42; i++) {
+      const ang = (i / 42) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 1.6 + Math.random() * 4.2;
+      const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length] });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y + 0.25, z);
+      vfxGroup.add(m);
+      particles.push({
+        mesh: m,
+        vx: Math.cos(ang) * spd,
+        vy: 4.4 + Math.random() * 4.6,
+        vz: Math.sin(ang) * spd,
+        age: 0,
+        maxAge: 1.05 + Math.random() * 0.55,
+      });
+    }
+  };
+
   const render = (
     state: Readonly<GameState>,
     events: SimEvent[],
@@ -791,6 +816,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       } else if (ev.type === 'SPLASH') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.28);
         spawnSplashPlume(ev.x, ev.y, ev.z, ev.isSky);
+      } else if (ev.type === 'VICTORY_LAND') {
+        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.16);
+        spawnVictoryCelebration(ev.x, ev.y, ev.z, ev.dryshod);
       }
     }
 
@@ -932,14 +960,33 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Smooth 3/4 camera leading ahead of runner (adapts for portrait mobile above thumb pads)
+    // Smooth 3/4 camera leading ahead of runner — swoops into cinematic Torii orbit on Cleared!
     const isPortrait = camera.aspect < 1;
-    const leadZ = state.playerZ + (isPortrait ? 1.8 : 2.2);
-    const targetCamX = state.playerX * 0.45 + (isPortrait ? 1.4 : 2.2);
-    const targetCamY = state.playerY + (isPortrait ? 10.6 : 9.4);
-    const targetCamZ = leadZ - (isPortrait ? 10.2 : 9.2);
+    let targetCamX: number;
+    let targetCamY: number;
+    let targetCamZ: number;
+    let lookX = state.playerX * 0.35;
+    let lookY = state.playerY + (isPortrait ? -0.4 : 0.3);
+    let lookZ = state.playerZ + (isPortrait ? 3.2 : 3.6);
 
-    const dampZ = 1 - Math.exp(-6.5 * dt);
+    if (state.playerState === 'Cleared') {
+      const orbit = Math.min(0.65, state.clearTimer * 0.32);
+      const radius = isPortrait ? 9.6 : 7.8;
+      targetCamX = Math.sin(orbit) * radius + 1.2;
+      targetCamY = state.playerY + (isPortrait ? 4.4 : 3.4);
+      targetCamZ = state.playerZ - Math.cos(orbit) * radius;
+      lookX = 0;
+      lookY = state.playerY + 1.25;
+      lookZ = state.playerZ + 0.6;
+    } else {
+      const leadZ = state.playerZ + (isPortrait ? 1.8 : 2.2);
+      targetCamX = state.playerX * 0.45 + (isPortrait ? 1.4 : 2.2);
+      targetCamY = state.playerY + (isPortrait ? 10.6 : 9.4);
+      targetCamZ = leadZ - (isPortrait ? 10.2 : 9.2);
+      lookZ = leadZ + 1.4;
+    }
+
+    const dampZ = 1 - Math.exp(-(state.playerState === 'Cleared' ? 3.8 : 6.5) * dt);
     const dampX = 1 - Math.exp(-4.0 * dt);
     camX += (targetCamX - camX) * dampX;
     camY += (targetCamY - camY) * dampZ;
@@ -950,7 +997,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const sy = reducedMotion ? 0 : (Math.random() - 0.5) * shakeIntensity;
 
     camera.position.set(camX + sx, camY + sy, camZ);
-    camera.lookAt(state.playerX * 0.35, state.playerY + (isPortrait ? -0.4 : 0.3), leadZ + 1.4);
+    camera.lookAt(lookX, lookY, lookZ);
     skyDome.position.copy(camera.position);
 
     // Follow player with shadow light
