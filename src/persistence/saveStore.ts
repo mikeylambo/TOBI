@@ -1,0 +1,201 @@
+import type { CrossingId, GameMode } from '../sim/types';
+import type { GamepadLeftLayout } from '../input/inputManager';
+
+export const SAVE_KEY = 'tobi_save_v1';
+export const SAVE_VERSION = 1;
+
+export interface CrossingRecord {
+  bestTimeSec: number;
+  bestScore: number;
+  dryshod: boolean;
+  maxFlow: number;
+}
+
+export interface EndlessRecord {
+  stones: number;
+  score: number;
+}
+
+export interface SaveSettings {
+  masterVolume: number;
+  sfxVolume: number;
+  musicVolume: number;
+  hapticsEnabled: boolean;
+  reducedMotion: boolean;
+  extendedWobble: boolean;
+  gamepadLeftLayout: GamepadLeftLayout;
+}
+
+export interface SaveData {
+  version: number;
+  chaosKeysUnlocked: boolean;
+  records: Record<string, CrossingRecord>;
+  endlessBest: Record<GameMode, EndlessRecord>;
+  onboarding: {
+    steppedFirst: boolean;
+    recoveredWobble: boolean;
+    seenStride: boolean;
+    seenTwister: boolean;
+  };
+  settings: SaveSettings;
+}
+
+export interface SaveStore {
+  load(): SaveData;
+  save(data: SaveData): void;
+  recordCrossingClear(
+    crossingId: Exclude<CrossingId, 'endless'>,
+    mode: GameMode,
+    result: { timeSec: number; score: number; dryshod: boolean; maxFlow: number }
+  ): SaveData;
+  recordEndlessScore(mode: GameMode, stones: number, score: number): SaveData;
+  updateSettings(partial: Partial<SaveSettings>): SaveData;
+  markOnboarding(flag: keyof SaveData['onboarding']): SaveData;
+  reset(): SaveData;
+}
+
+export function createDefaultSave(): SaveData {
+  return {
+    version: SAVE_VERSION,
+    chaosKeysUnlocked: false,
+    records: {},
+    endlessBest: {
+      flow: { stones: 0, score: 0 },
+      stride: { stones: 0, score: 0 },
+      twister: { stones: 0, score: 0 },
+    },
+    onboarding: {
+      steppedFirst: false,
+      recoveredWobble: false,
+      seenStride: false,
+      seenTwister: false,
+    },
+    settings: {
+      masterVolume: 0.85,
+      sfxVolume: 0.9,
+      musicVolume: 0.6,
+      hapticsEnabled: true,
+      reducedMotion: false,
+      extendedWobble: false,
+      gamepadLeftLayout: 'dpad',
+    },
+  };
+}
+
+export function createSaveStore(storage?: Storage): SaveStore {
+  const backend: Storage | null =
+    storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+
+  const load = (): SaveData => {
+    const fallback = createDefaultSave();
+    if (!backend) return fallback;
+    try {
+      const raw = backend.getItem(SAVE_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as Partial<SaveData>;
+      if (!parsed || parsed.version !== SAVE_VERSION) {
+        return fallback;
+      }
+      return {
+        ...fallback,
+        ...parsed,
+        endlessBest: {
+          ...fallback.endlessBest,
+          ...(parsed.endlessBest ?? {}),
+        },
+        onboarding: {
+          ...fallback.onboarding,
+          ...(parsed.onboarding ?? {}),
+        },
+        settings: {
+          ...fallback.settings,
+          ...(parsed.settings ?? {}),
+        },
+        records: parsed.records ?? {},
+      };
+    } catch {
+      return fallback;
+    }
+  };
+
+  const save = (data: SaveData): void => {
+    if (!backend) return;
+    try {
+      backend.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  };
+
+  const countDistinctCrossingsCleared = (records: Record<string, CrossingRecord>): number => {
+    const ids = new Set<string>();
+    for (const key of Object.keys(records)) {
+      const crossingId = key.split(':')[0];
+      if (crossingId) ids.add(crossingId);
+    }
+    return ids.size;
+  };
+
+  const recordCrossingClear: SaveStore['recordCrossingClear'] = (crossingId, mode, result) => {
+    const data = load();
+    const key = `${crossingId}:${mode}`;
+    const prev = data.records[key];
+    data.records[key] = {
+      bestTimeSec: prev ? Math.min(prev.bestTimeSec, result.timeSec) : result.timeSec,
+      bestScore: prev ? Math.max(prev.bestScore, result.score) : result.score,
+      dryshod: Boolean(prev?.dryshod || result.dryshod),
+      maxFlow: prev ? Math.max(prev.maxFlow, result.maxFlow) : result.maxFlow,
+    };
+    if (countDistinctCrossingsCleared(data.records) >= 2) {
+      data.chaosKeysUnlocked = true;
+    }
+    save(data);
+    return data;
+  };
+
+  const recordEndlessScore: SaveStore['recordEndlessScore'] = (mode, stones, score) => {
+    const data = load();
+    const prev = data.endlessBest[mode];
+    data.endlessBest[mode] = {
+      stones: Math.max(prev.stones, stones),
+      score: Math.max(prev.score, score),
+    };
+    if (stones >= 30) {
+      data.chaosKeysUnlocked = true;
+    }
+    save(data);
+    return data;
+  };
+
+  const updateSettings: SaveStore['updateSettings'] = (partial) => {
+    const data = load();
+    data.settings = { ...data.settings, ...partial };
+    save(data);
+    return data;
+  };
+
+  const markOnboarding: SaveStore['markOnboarding'] = (flag) => {
+    const data = load();
+    if (!data.onboarding[flag]) {
+      data.onboarding[flag] = true;
+      save(data);
+    }
+    return data;
+  };
+
+  const reset = (): SaveData => {
+    const fresh = createDefaultSave();
+    save(fresh);
+    return fresh;
+  };
+
+  return {
+    load,
+    save,
+    recordCrossingClear,
+    recordEndlessScore,
+    updateSettings,
+    markOnboarding,
+    reset,
+  };
+}
