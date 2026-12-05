@@ -1,0 +1,662 @@
+import {
+  CROSSING_CONFIGS,
+  extendEndlessGraph,
+  generateCrossingGraph,
+  getSlotSide,
+  isLeapGap,
+} from './crossings';
+import { TUNING } from './tuning';
+import type {
+  CrossingId,
+  GameMode,
+  GameState,
+  InputFrame,
+  LogicalSlot,
+  SimEvent,
+  StoneNode,
+} from './types';
+
+export interface EngineConfig {
+  crossingId: CrossingId;
+  mode: GameMode;
+  seed: number;
+  chaosKeys: boolean;
+  extendedWobble?: boolean;
+}
+
+export interface GameEngine {
+  step(input: InputFrame): SimEvent[];
+  getState(): Readonly<GameState>;
+  reset(newSeed?: number): void;
+  setPaused(paused: boolean): void;
+  setExtendedWobble(enabled: boolean): void;
+}
+
+function makeInitialState(cfg: EngineConfig): GameState {
+  const graph = generateCrossingGraph(cfg.crossingId, cfg.seed, cfg.mode, cfg.chaosKeys);
+  const startY = cfg.crossingId === 'cloud' ? 10 : 0;
+  return {
+    crossingId: cfg.crossingId,
+    mode: cfg.mode,
+    seed: cfg.seed,
+    chaosKeys: cfg.chaosKeys,
+    paused: false,
+    twisterResumeHoldRequired: false,
+    playerState: 'BankIdle',
+    graph,
+    currentStoneId: null,
+    backStoneId: null,
+    targetStoneId: null,
+    lastFootSide: 'right',
+    oneLegHop: false,
+    playerX: 0,
+    playerY: startY,
+    playerZ: 0,
+    arcProgress: 0,
+    arcDuration: TUNING.STEP_DURATION_BASE,
+    arcApex: TUNING.STEP_APEX_STD,
+    arcStartX: 0,
+    arcStartY: startY,
+    arcStartZ: 0,
+    wobbleTimer: 0,
+    wobbleMax: TUNING.WOBBLE_WINDOW_STD,
+    wobbleReason: null,
+    sinkElapsed: 0,
+    leapTimer: 0,
+    splashTimer: 0,
+    fallVelY: 0,
+    elapsedTime: 0,
+    timeSinceLastStep: 0,
+    stonesCrossed: 0,
+    score: 0,
+    flowSteps: 0,
+    flowMultiplier: 1,
+    maxFlow: 1,
+    wobbleCount: 0,
+    savedCount: 0,
+    shortcutCount: 0,
+    altitudeTier: cfg.crossingId === 'cloud' ? 3 : 0,
+    bufferedSlot: null,
+    bufferedFrames: 0,
+    dryshod: true,
+  };
+}
+
+export function createGameEngine(config: EngineConfig): GameEngine {
+  let extendedWobble = Boolean(config.extendedWobble);
+  let state = makeInitialState(config);
+  let stoneMap = new Map<number, StoneNode>(state.graph.stones.map((s) => [s.id, s]));
+
+  const rebuildMap = (): void => {
+    stoneMap = new Map<number, StoneNode>(state.graph.stones.map((s) => [s.id, s]));
+  };
+
+  const getStone = (id: number | null): StoneNode | null => {
+    if (id === null) return null;
+    return stoneMap.get(id) ?? null;
+  };
+
+  const getNextStones = (): StoneNode[] => {
+    if (state.currentStoneId === null) {
+      return state.graph.stones.length > 0 ? [state.graph.stones[0]] : [];
+    }
+    const cur = getStone(state.currentStoneId);
+    if (!cur) return [];
+    return cur.nextIds
+      .map((id) => stoneMap.get(id))
+      .filter((s): s is StoneNode => Boolean(s));
+  };
+
+  const isSkyEnvironment = (): boolean => {
+    return state.crossingId === 'cloud' || (state.crossingId === 'endless' && state.altitudeTier >= 2);
+  };
+
+  const wobbleWindowForCurrent = (): number => {
+    const cur = getStone(state.currentStoneId);
+    const base = cur?.type === 'mossy' ? TUNING.WOBBLE_WINDOW_MOSSY : TUNING.WOBBLE_WINDOW_STD;
+    return extendedWobble ? base * TUNING.WOBBLE_ASSIST_MULTIPLIER : base;
+  };
+
+  const triggerSplash = (
+    reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss',
+    events: SimEvent[]
+  ): void => {
+    state.playerState = 'Falling';
+    state.splashTimer = 0;
+    state.fallVelY = 1.8;
+    state.dryshod = false;
+    state.flowMultiplier = 1;
+    state.flowSteps = 0;
+    state.bufferedSlot = null;
+    state.bufferedFrames = 0;
+    events.push({
+      type: 'SPLASH',
+      reason,
+      isSky: isSkyEnvironment(),
+      x: state.playerX,
+      y: state.playerY,
+      z: state.playerZ,
+    });
+  };
+
+  const triggerWobble = (
+    reason: 'wrong_key' | 'mash' | 'tangle',
+    events: SimEvent[],
+    wrongSlot?: LogicalSlot
+  ): void => {
+    const stoneId = state.currentStoneId ?? 0;
+    state.playerState = 'Wobbling';
+    state.wobbleMax = wobbleWindowForCurrent();
+    state.wobbleTimer = state.wobbleMax;
+    state.wobbleReason = reason;
+    state.wobbleCount += 1;
+    state.dryshod = false;
+    state.flowMultiplier = 1;
+    state.flowSteps = 0;
+    events.push({ type: 'WOBBLE_START', stoneId, reason, wrongSlot });
+  };
+
+  const launchJump = (target: StoneNode, isRecovery: boolean, events: SimEvent[]): void => {
+    const fromId = state.currentStoneId;
+    const footSide = state.mode === 'stride' ? target.side : getSlotSide(target.slot);
+    const oneLegHop = state.mode === 'stride' && fromId !== null && footSide === state.lastFootSide;
+    state.lastFootSide = footSide;
+    state.oneLegHop = oneLegHop;
+
+    if (!isRecovery && fromId !== null && state.timeSinceLastStep <= TUNING.FLOW_CADENCE_MAX_GAP) {
+      state.flowSteps += 1;
+      const tier = Math.min(
+        TUNING.FLOW_MAX_MULTIPLIER,
+        1 + Math.floor(state.flowSteps / TUNING.FLOW_STEPS_PER_TIER)
+      );
+      state.flowMultiplier = tier;
+      if (tier > state.maxFlow) state.maxFlow = tier;
+    }
+
+    const flowFactor = (state.flowMultiplier - 1) / (TUNING.FLOW_MAX_MULTIPLIER - 1);
+    const stdDur =
+      TUNING.STEP_DURATION_BASE -
+      flowFactor * (TUNING.STEP_DURATION_BASE - TUNING.STEP_DURATION_MIN);
+
+    state.playerState = 'Airborne';
+    state.targetStoneId = target.id;
+    state.arcStartX = state.playerX;
+    state.arcStartY = state.playerY;
+    state.arcStartZ = state.playerZ;
+    state.arcProgress = 0;
+    state.arcDuration = target.isShortcut ? TUNING.SHORTCUT_DURATION : isRecovery ? 0.18 : stdDur;
+    state.arcApex = target.isShortcut ? TUNING.STEP_APEX_SHORTCUT : TUNING.STEP_APEX_STD;
+    state.timeSinceLastStep = 0;
+    state.bufferedSlot = null;
+    state.bufferedFrames = 0;
+    state.wobbleReason = null;
+
+    events.push({
+      type: 'STEP_LAUNCH',
+      fromId,
+      toId: target.id,
+      isShortcut: target.isShortcut,
+      oneLegHop,
+      flowMultiplier: state.flowMultiplier,
+    });
+  };
+
+  const landOnStone = (stone: StoneNode, events: SimEvent[]): boolean => {
+    state.currentStoneId = stone.id;
+    state.targetStoneId = null;
+    state.playerX = stone.x;
+    state.playerY = stone.y;
+    state.playerZ = stone.z;
+    state.sinkElapsed = 0;
+    state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
+
+    const basePts = stone.isShortcut
+      ? TUNING.SCORE_SHORTCUT
+      : state.flowMultiplier > 1
+        ? TUNING.SCORE_FLOW_LAND
+        : TUNING.SCORE_LAND;
+    state.score += basePts * state.flowMultiplier;
+    if (stone.isShortcut) state.shortcutCount += 1;
+
+    if (state.crossingId === 'endless') {
+      const tier = stone.index >= 60 ? 3 : stone.index >= 40 ? 2 : stone.index >= 20 ? 1 : 0;
+      state.altitudeTier = tier;
+      const mainCount = state.graph.stones.filter((s) => !s.isShortcut).length;
+      if (mainCount - stone.index < 14) {
+        state.graph = extendEndlessGraph(state.graph, 24);
+        rebuildMap();
+      }
+    }
+
+    events.push({
+      type: 'LAND',
+      stoneId: stone.id,
+      stoneType: stone.type,
+      flowMultiplier: state.flowMultiplier,
+      isShortcut: stone.isShortcut,
+    });
+
+    // Check Crossing Clear for discrete crossings
+    if (state.crossingId !== 'endless' && stone.nextIds.length === 0) {
+      state.playerState = 'Cleared';
+      state.score += TUNING.SCORE_CLEAR + (state.dryshod ? TUNING.SCORE_DRYSHOD : 0);
+      events.push({
+        type: 'CROSSING_CLEAR',
+        timeSec: Number(state.elapsedTime.toFixed(2)),
+        score: state.score,
+        dryshod: state.dryshod,
+        maxFlow: state.maxFlow,
+      });
+      return false;
+    }
+
+    state.playerState = 'Grounded';
+    return true;
+  };
+
+  const stepFlowOrStride = (input: InputFrame, events: SimEvent[]): void => {
+    const pressed = input.justPressed;
+
+    if (state.playerState === 'BankIdle') {
+      if (pressed.length === 0) return;
+      const nexts = getNextStones();
+      if (pressed.length === 1 && nexts.length > 0 && pressed[0] === nexts[0].slot) {
+        launchJump(nexts[0], false, events);
+      }
+      return;
+    }
+
+    if (state.playerState === 'Airborne') {
+      if (pressed.length === 1) {
+        state.bufferedSlot = pressed[0];
+        state.bufferedFrames = TUNING.INPUT_BUFFER_FRAMES;
+      } else if (state.bufferedFrames > 0) {
+        state.bufferedFrames -= 1;
+        if (state.bufferedFrames === 0) state.bufferedSlot = null;
+      }
+
+      const target = getStone(state.targetStoneId);
+      if (!target) return;
+      state.arcProgress += TUNING.DT / state.arcDuration;
+      const t = Math.min(1, state.arcProgress);
+      const ease = 1 - (1 - t) * (1 - t);
+      state.playerX = state.arcStartX + (target.x - state.arcStartX) * ease;
+      state.playerZ = state.arcStartZ + (target.z - state.arcStartZ) * ease;
+      const baseY = state.arcStartY + (target.y - state.arcStartY) * t;
+      state.playerY = baseY + Math.sin(t * Math.PI) * state.arcApex;
+
+      if (t >= 1) {
+        const landedGrounded = landOnStone(target, events);
+        if (landedGrounded && state.bufferedSlot !== null) {
+          const nexts = getNextStones();
+          const match = nexts.find((s) => s.slot === state.bufferedSlot);
+          if (match) {
+            launchJump(match, false, events);
+          }
+          state.bufferedSlot = null;
+          state.bufferedFrames = 0;
+        }
+      }
+      return;
+    }
+
+    if (state.playerState === 'Grounded') {
+      state.timeSinceLastStep += TUNING.DT;
+      if (state.timeSinceLastStep > TUNING.FLOW_DECAY_IDLE && state.flowMultiplier > 1) {
+        state.flowMultiplier = Math.max(1, state.flowMultiplier - 1);
+        state.flowSteps = Math.max(0, (state.flowMultiplier - 1) * TUNING.FLOW_STEPS_PER_TIER);
+        state.timeSinceLastStep = 0;
+      }
+
+      const cur = getStone(state.currentStoneId);
+      if (cur?.type === 'sinker') {
+        state.sinkElapsed += TUNING.DT;
+        if (state.sinkElapsed >= cur.sinkDuration) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
+      }
+
+      if (pressed.length === 0) return;
+      if (pressed.length >= 2) {
+        triggerWobble('mash', events, pressed[1]);
+        return;
+      }
+
+      const nexts = getNextStones();
+      const match = nexts.find((s) => s.slot === pressed[0]);
+      if (match) {
+        launchJump(match, false, events);
+      } else {
+        triggerWobble('wrong_key', events, pressed[0]);
+      }
+      return;
+    }
+
+    if (state.playerState === 'Wobbling') {
+      const cur = getStone(state.currentStoneId);
+      if (cur?.type === 'sinker') {
+        state.sinkElapsed += TUNING.DT * 2;
+        if (state.sinkElapsed >= cur.sinkDuration) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
+      }
+
+      state.wobbleTimer -= TUNING.DT;
+      if (pressed.length >= 2) {
+        triggerSplash('mash', events);
+        return;
+      }
+      if (pressed.length === 1) {
+        const nexts = getNextStones();
+        const match = nexts.find((s) => s.slot === pressed[0]);
+        if (match) {
+          state.savedCount += 1;
+          state.score += TUNING.SCORE_COMPOSED;
+          events.push({ type: 'COMPOSED_SAVE', stoneId: cur?.id ?? 0 });
+          launchJump(match, true, events);
+          return;
+        }
+        triggerSplash('mash', events);
+        return;
+      }
+
+      if (state.wobbleTimer <= 0) {
+        triggerSplash('wobble_timeout', events);
+      }
+    }
+  };
+
+  const stepTwister = (input: InputFrame, events: SimEvent[]): void => {
+    const heldSet = new Set<LogicalSlot>(input.held);
+    const pressed = input.justPressed;
+
+    if (state.twisterResumeHoldRequired) {
+      const cur = getStone(state.currentStoneId);
+      if (!cur || heldSet.has(cur.slot)) {
+        state.twisterResumeHoldRequired = false;
+      } else {
+        return;
+      }
+    }
+
+    if (state.playerState === 'BankIdle') {
+      const nexts = getNextStones();
+      if (pressed.length === 1 && nexts.length > 0 && pressed[0] === nexts[0].slot) {
+        launchJump(nexts[0], false, events);
+      }
+      return;
+    }
+
+    if (state.playerState === 'Airborne') {
+      const target = getStone(state.targetStoneId);
+      if (target) {
+        // Normal arc from BankIdle to Stone 0
+        state.arcProgress += TUNING.DT / state.arcDuration;
+        const t = Math.min(1, state.arcProgress);
+        const ease = 1 - (1 - t) * (1 - t);
+        state.playerX = state.arcStartX + (target.x - state.arcStartX) * ease;
+        state.playerZ = state.arcStartZ + (target.z - state.arcStartZ) * ease;
+        state.playerY = state.arcStartY + (target.y - state.arcStartY) * t + Math.sin(t * Math.PI) * state.arcApex;
+        if (t >= 1) {
+          landOnStone(target, events);
+        }
+        return;
+      }
+
+      // Leap Gap airborne catch window
+      state.leapTimer -= TUNING.DT;
+      const nexts = getNextStones();
+      const leapTargets = nexts.filter((n) => {
+        const cur = getStone(state.currentStoneId);
+        return cur ? isLeapGap(cur, n) : false;
+      });
+      const caught = leapTargets.find((n) => heldSet.has(n.slot));
+      if (caught) {
+        landOnStone(caught, events);
+        return;
+      }
+      if (state.leapTimer <= 0) {
+        triggerSplash('leap_miss', events);
+      }
+      return;
+    }
+
+    if (state.playerState === 'Grounded') {
+      const cur = getStone(state.currentStoneId);
+      if (!cur) return;
+
+      if (cur.type === 'sinker') {
+        state.sinkElapsed += TUNING.DT;
+        if (state.sinkElapsed >= cur.sinkDuration) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
+      }
+
+      // Check if player released current stone
+      if (!heldSet.has(cur.slot)) {
+        const nexts = getNextStones();
+        const hasLeap = nexts.some((n) => isLeapGap(cur, n));
+        if (hasLeap) {
+          state.playerState = 'Airborne';
+          state.targetStoneId = null;
+          state.leapTimer = TUNING.TWISTER_LEAP_WINDOW;
+          return;
+        }
+        triggerSplash('released_foot', events);
+        return;
+      }
+
+      if (heldSet.size >= 3) {
+        triggerWobble('tangle', events);
+        return;
+      }
+
+      if (pressed.length > 0) {
+        const nexts = getNextStones();
+        const validNext = nexts.find(
+          (n) => pressed.includes(n.slot) && !isLeapGap(cur, n)
+        );
+        if (validNext) {
+          state.backStoneId = cur.id;
+          state.targetStoneId = validNext.id;
+          state.playerState = 'Stretching';
+          state.playerX = (cur.x + validNext.x) * 0.5;
+          state.playerY = (cur.y + validNext.y) * 0.5;
+          state.playerZ = (cur.z + validNext.z) * 0.5;
+          events.push({ type: 'STRETCH_START', backId: cur.id, frontId: validNext.id });
+          return;
+        }
+        const wrong = pressed.find((s) => s !== cur.slot);
+        if (wrong) {
+          triggerWobble('wrong_key', events, wrong);
+        }
+      }
+      return;
+    }
+
+    if (state.playerState === 'Stretching') {
+      const back = getStone(state.backStoneId);
+      const front = getStone(state.targetStoneId);
+      if (!back || !front) return;
+
+      if (heldSet.size >= 3) {
+        triggerWobble('tangle', events);
+        return;
+      }
+
+      if (back.type === 'sinker' || front.type === 'sinker') {
+        state.sinkElapsed += TUNING.DT;
+        const limit = Math.min(
+          back.type === 'sinker' ? back.sinkDuration : 99,
+          front.type === 'sinker' ? front.sinkDuration : 99
+        );
+        if (state.sinkElapsed >= limit) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
+      }
+
+      const holdsBack = heldSet.has(back.slot);
+      const holdsFront = heldSet.has(front.slot);
+
+      if (!holdsBack && holdsFront) {
+        state.backStoneId = null;
+        events.push({ type: 'STRETCH_SETTLE', stoneId: front.id, settledBack: false });
+        landOnStone(front, events);
+        return;
+      }
+
+      if (holdsBack && !holdsFront) {
+        // Gracefully pulled front foot back onto back stone
+        state.currentStoneId = back.id;
+        state.backStoneId = null;
+        state.targetStoneId = null;
+        state.playerX = back.x;
+        state.playerY = back.y;
+        state.playerZ = back.z;
+        state.playerState = 'Grounded';
+        events.push({ type: 'STRETCH_SETTLE', stoneId: back.id, settledBack: true });
+        return;
+      }
+
+      if (!holdsBack && !holdsFront) {
+        triggerSplash('released_foot', events);
+      }
+      return;
+    }
+
+    if (state.playerState === 'Wobbling') {
+      const cur = getStone(state.currentStoneId);
+      if (!cur) return;
+
+      if (!heldSet.has(cur.slot)) {
+        triggerSplash('released_foot', events);
+        return;
+      }
+
+      state.wobbleTimer -= TUNING.DT;
+      if (state.wobbleReason === 'tangle') {
+        if (heldSet.size <= 2 && heldSet.has(cur.slot)) {
+          state.savedCount += 1;
+          state.score += TUNING.SCORE_COMPOSED;
+          state.wobbleReason = null;
+          events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
+          if (state.backStoneId !== null && state.targetStoneId !== null) {
+            state.playerState = 'Stretching';
+          } else {
+            state.playerState = 'Grounded';
+          }
+          return;
+        }
+        if (pressed.length > 0) {
+          triggerSplash('mash', events);
+          return;
+        }
+      } else {
+        if (pressed.length >= 2) {
+          triggerSplash('mash', events);
+          return;
+        }
+        if (pressed.length === 1) {
+          const nexts = getNextStones();
+          const match = nexts.find((n) => n.slot === pressed[0] && !isLeapGap(cur, n));
+          if (match) {
+            state.savedCount += 1;
+            state.score += TUNING.SCORE_COMPOSED;
+            state.backStoneId = cur.id;
+            state.targetStoneId = match.id;
+            state.playerState = 'Stretching';
+            state.playerX = (cur.x + match.x) * 0.5;
+            state.playerY = (cur.y + match.y) * 0.5;
+            state.playerZ = (cur.z + match.z) * 0.5;
+            state.wobbleReason = null;
+            events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
+            events.push({ type: 'STRETCH_START', backId: cur.id, frontId: match.id });
+            return;
+          }
+          triggerSplash('mash', events);
+          return;
+        }
+      }
+
+      if (state.wobbleTimer <= 0) {
+        triggerSplash('wobble_timeout', events);
+      }
+    }
+  };
+
+  const reset = (newSeed?: number): void => {
+    const seedToUse = newSeed ?? state.seed;
+    state = makeInitialState({
+      crossingId: state.crossingId,
+      mode: state.mode,
+      seed: seedToUse,
+      chaosKeys: state.chaosKeys,
+      extendedWobble,
+    });
+    rebuildMap();
+  };
+
+  const step = (input: InputFrame): SimEvent[] => {
+    const events: SimEvent[] = [];
+
+    if (input.retryPressed && state.playerState !== 'Cleared') {
+      reset();
+      events.push({ type: 'RESET' });
+      return events;
+    }
+
+    if (state.paused) return events;
+
+    if (state.playerState === 'Falling') {
+      state.splashTimer += TUNING.DT;
+      state.fallVelY -= TUNING.GRAVITY * TUNING.DT;
+      state.playerY += state.fallVelY * TUNING.DT;
+      if (state.splashTimer >= TUNING.SPLASH_RESET_DELAY) {
+        reset();
+        events.push({ type: 'RESET' });
+      }
+      return events;
+    }
+
+    if (state.playerState === 'Cleared') {
+      return events;
+    }
+
+    if (state.playerState !== 'BankIdle') {
+      state.elapsedTime += TUNING.DT;
+    }
+
+    if (state.mode === 'twister') {
+      stepTwister(input, events);
+    } else {
+      stepFlowOrStride(input, events);
+    }
+
+    return events;
+  };
+
+  const setPaused = (paused: boolean): void => {
+    if (state.paused && !paused && state.mode === 'twister' && state.currentStoneId !== null) {
+      if (state.playerState === 'Grounded' || state.playerState === 'Stretching' || state.playerState === 'Wobbling') {
+        state.twisterResumeHoldRequired = true;
+      }
+    }
+    state.paused = paused;
+  };
+
+  const setExtendedWobble = (enabled: boolean): void => {
+    extendedWobble = enabled;
+  };
+
+  return {
+    step,
+    getState: () => state,
+    reset,
+    setPaused,
+    setExtendedWobble,
+  };
+}
