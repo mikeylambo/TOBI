@@ -104,4 +104,33 @@ describe('InputManager', () => {
     ltValue = 0.15;
     expect(mgr.poll().justReleased).toEqual(['L3']);
   });
+
+  it('supports multi-touch pointer holds and hot-swaps activeDevice to touch', () => {
+    const mgr = createInputManager({
+      chaosKeys: false,
+      gamepadLeftLayout: 'dpad',
+      getGamepads: () => [],
+    });
+
+    mgr.handleTouchDown('L0', 101);
+    const f1 = mgr.poll();
+    expect(f1.activeDevice).toBe('touch');
+    expect(f1.justPressed).toEqual(['L0']);
+    expect(f1.held).toEqual(['L0']);
+    expect(mgr.getGlyphLabel('L0')).toBe('◀');
+    expect(mgr.getGlyphLabel('R0')).toBe('A');
+
+    // Second thumb presses R1 while first thumb holds L0 (Twister stretch)
+    mgr.handleTouchDown('R1', 202);
+    const f2 = mgr.poll();
+    expect(f2.justPressed).toEqual(['R1']);
+    expect(f2.held).toContain('L0');
+    expect(f2.held).toContain('R1');
+
+    // Lift first thumb (pointer 101)
+    mgr.handleTouchUp(101);
+    const f3 = mgr.poll();
+    expect(f3.justReleased).toEqual(['L0']);
+    expect(f3.held).toEqual(['R1']);
+  });
 });

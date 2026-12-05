@@ -253,3 +253,123 @@
   font-size: 14px;
   font-weight: 600;
 }
+
+.tobi-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tobi-pause-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  background: var(--stone-bg);
+  border: 2px solid rgba(26, 29, 33, 0.14);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--stone-ink);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+/* Mobile 4+4 Two-Thumb Stone Pads */
+.tobi-touch-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
+  pointer-events: none;
+}
+
+.tobi-diamond {
+  position: relative;
+  width: 158px;
+  height: 158px;
+  pointer-events: none;
+}
+
+.tobi-pad {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(26, 29, 33, 0.28);
+  background: rgba(246, 242, 234, 0.84);
+  color: var(--stone-ink);
+  font-size: 20px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 6px 16px rgba(15, 25, 32, 0.22);
+  transition: transform 60ms ease-out, background 60ms ease-out;
+}
+
+.tobi-pad.left-hand {
+  border-color: rgba(30, 127, 140, 0.65);
+}
+
+.tobi-pad.right-hand {
+  border-color: rgba(217, 107, 67, 0.65);
+}
+
+.tobi-pad.pressed {
+  transform: scale(0.92);
+  background: rgba(255, 250, 235, 0.98);
+  box-shadow: 0 2px 8px rgba(15, 25, 32, 0.28);
+}
+
+.tobi-pad.pos-top { left: 51px; top: 0; }
+.tobi-pad.pos-bottom { left: 51px; bottom: 0; }
+.tobi-pad.pos-left { left: 0; top: 51px; }
+.tobi-pad.pos-right { right: 0; top: 51px; }
+
+@media (max-width: 680px) {
+  .tobi-card {
+    padding: 18px 16px;
+    max-height: 92dvh;
+    overflow-y: auto;
+  }
+  .tobi-title {
+    font-size: 40px;
+  }
+  .tobi-grid {
+    grid-template-columns: 1fr;
+  }
+  .tobi-hud {
+    padding: 10px 12px;
+  }
+  .tobi-progress-track {
+    width: 82px;
+  }
+  .tobi-pill {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+  .tobi-tip {
+    bottom: 182px;
+    font-size: 12px;
+    max-width: 90vw;
+    text-align: center;
+  }
+  .tobi-diamond {
+    width: 146px;
+    height: 146px;
+  }
+  .tobi-pad {
+    width: 52px;
+    height: 52px;
+    font-size: 18px;
+  }
+  .tobi-pad.pos-top { left: 47px; top: 0; }
+  .tobi-pad.pos-bottom { left: 47px; bottom: 0; }
+  .tobi-pad.pos-left { left: 0; top: 47px; }
+  .tobi-pad.pos-right { right: 0; top: 47px; }
+}

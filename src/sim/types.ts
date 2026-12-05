@@ -25,7 +25,7 @@ export type PlayerState =
   | 'Falling'
   | 'Cleared';
 
-export type InputDevice = 'keyboard' | 'gamepad';
+export type InputDevice = 'keyboard' | 'gamepad' | 'touch';
 
 export type GamepadBrand = 'xbox' | 'playstation' | 'nintendo';
 

@@ -1,6 +1,14 @@
 import { CROSSING_CONFIGS } from '../sim/crossings';
 import { GAME_TITLE } from '../sim/tuning';
-import type { CrossingId, GameMode, GameState, InputDevice, LogicalSlot, SimEvent } from '../sim/types';
+import type {
+  CrossingId,
+  GameMode,
+  GameState,
+  InputDevice,
+  LogicalSlot,
+  SimEvent,
+  StandardSlot,
+} from '../sim/types';
 import type { SaveData, SaveSettings } from '../persistence/saveStore';
 
 export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings';
@@ -9,8 +17,11 @@ export interface ScreenCallbacks {
   onStartRun(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
   onRetry(): void;
   onNextCrossing(): void;
+  onPause(): void;
   onResume(): void;
   onReturnHub(): void;
+  onTouchDown(slot: StandardSlot, pointerId: number): void;
+  onTouchUp(pointerId: number): void;
   onUpdateSettings(partial: Partial<SaveSettings>): void;
   onUserGesture(): void;
 }
@@ -72,7 +83,7 @@ export function createScreenController(
             <p class="tobi-tagline">READ AHEAD · STAY COMPOSED · KEEP DRY</p>
             <p style="margin:0 0 22px;color:#4a5159;font-size:15px;">
               Three tactile stepping-stone modes across sunlit rivers and floating sky-stones.<br/>
-              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) &amp; Gamepad supported.
+              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>), Gamepad &amp; Mobile Touch supported.
             </p>
             <button class="tobi-btn" id="btn-enter">ENTER CROSSINGS</button>
           </div>
@@ -365,7 +376,21 @@ export function createScreenController(
       }
     }
 
-    const deviceLabel = state.chaosKeys ? 'CHAOS KB' : activeDevice === 'gamepad' ? 'GAMEPAD' : 'KB';
+    const deviceLabel = state.chaosKeys
+      ? 'CHAOS KB'
+      : activeDevice === 'gamepad'
+        ? 'GAMEPAD'
+        : activeDevice === 'touch'
+          ? 'TOUCH'
+          : 'KB';
+
+    const showTouchDock =
+      !state.chaosKeys &&
+      (activeDevice === 'touch' ||
+        (typeof window !== 'undefined' &&
+          (window.matchMedia('(pointer: coarse)').matches ||
+            navigator.maxTouchPoints > 0 ||
+            new URLSearchParams(window.location.search).get('touch') === '1')));
 
     // Mount HUD DOM skeleton once when entering 'playing' to avoid per-frame DOM churn (Important #4)
     if (lastRenderedKey !== 'playing') {
@@ -378,14 +403,58 @@ export function createScreenController(
               <div class="tobi-progress-track" id="hud-progress-track"><div class="tobi-progress-fill" id="hud-progress-fill"></div></div>
               <span id="hud-time"></span>
             </div>
-            <div><div class="tobi-pill tobi-flow-badge" id="hud-flow" style="display:none;"></div></div>
+            <div class="tobi-hud-right">
+              <div class="tobi-pill tobi-flow-badge" id="hud-flow" style="display:none;"></div>
+              <button class="tobi-pause-btn" id="hud-pause-btn" aria-label="Pause">⏸</button>
+            </div>
           </div>
           <div class="tobi-callout" id="hud-callout" style="opacity:0;"></div>
           <div class="tobi-tip" id="hud-tip" style="display:none;"></div>
+          <div class="tobi-touch-dock" id="hud-touch-dock" style="display:none;">
+            <div class="tobi-diamond">
+              <button class="tobi-pad left-hand pos-top" data-slot="L2">▲</button>
+              <button class="tobi-pad left-hand pos-left" data-slot="L0">◀</button>
+              <button class="tobi-pad left-hand pos-right" data-slot="L3">▶</button>
+              <button class="tobi-pad left-hand pos-bottom" data-slot="L1">▼</button>
+            </div>
+            <div class="tobi-diamond">
+              <button class="tobi-pad right-hand pos-top" data-slot="R3">Y</button>
+              <button class="tobi-pad right-hand pos-left" data-slot="R2">X</button>
+              <button class="tobi-pad right-hand pos-right" data-slot="R1">B</button>
+              <button class="tobi-pad right-hand pos-bottom" data-slot="R0">A</button>
+            </div>
+          </div>
           <div class="tobi-debug" id="hud-debug" style="display:none;"></div>
         </div>
       `;
+
+      root.querySelector('#hud-pause-btn')?.addEventListener('click', () => {
+        callbacks.onPause();
+      });
+
+      root.querySelectorAll<HTMLButtonElement>('.tobi-pad').forEach((btn) => {
+        const slot = btn.dataset.slot as StandardSlot;
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          btn.setPointerCapture(e.pointerId);
+          btn.classList.add('pressed');
+          callbacks.onUserGesture();
+          callbacks.onTouchDown(slot, e.pointerId);
+        });
+        const release = (e: PointerEvent) => {
+          btn.classList.remove('pressed');
+          callbacks.onTouchUp(e.pointerId);
+        };
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointercancel', release);
+      });
+
       lastRenderedKey = 'playing';
+    }
+
+    const touchDockEl = root.querySelector<HTMLElement>('#hud-touch-dock');
+    if (touchDockEl) {
+      touchDockEl.style.display = showTouchDock ? 'flex' : 'none';
     }
 
     const modeEl = root.querySelector<HTMLElement>('#hud-mode');

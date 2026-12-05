@@ -19,6 +19,9 @@ export interface InputManager {
   attachWindowListeners(win: Window): () => void;
   handleKeyDown(code: string): void;
   handleKeyUp(code: string): void;
+  handleTouchDown(slot: StandardSlot, pointerId: number): void;
+  handleTouchUp(pointerId: number): void;
+  clearTouch(): void;
   poll(): InputFrame;
   setOptions(opts: Partial<Pick<InputManagerOptions, 'chaosKeys' | 'gamepadLeftLayout'>>): void;
   setMenuGuardFrames(frames: number): void;
@@ -84,6 +87,9 @@ export function createInputManager(options: InputManagerOptions): InputManager {
   const kbHeldCodes = new Set<string>();
   const kbPrevHeldCodes = new Set<string>();
   const kbPendingDown = new Set<string>();
+  const touchPointers = new Map<number, StandardSlot>();
+  const touchPrevHeldSlots = new Set<StandardSlot>();
+  const touchPendingDown = new Set<StandardSlot>();
   const gpHeldSlots = new Set<LogicalSlot>();
   const gpPrevHeldSlots = new Set<LogicalSlot>();
   let gpPrevPause = false;
@@ -102,6 +108,22 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     kbHeldCodes.delete(code);
   };
 
+  const handleTouchDown = (slot: StandardSlot, pointerId: number): void => {
+    if (chaosKeys) return;
+    touchPointers.set(pointerId, slot);
+    touchPendingDown.add(slot);
+    activeDevice = 'touch';
+  };
+
+  const handleTouchUp = (pointerId: number): void => {
+    touchPointers.delete(pointerId);
+  };
+
+  const clearTouch = (): void => {
+    touchPointers.clear();
+    touchPendingDown.clear();
+  };
+
   const attachWindowListeners = (win: Window): (() => void) => {
     const onDown = (e: KeyboardEvent): void => {
       if (e.repeat) return;
@@ -112,6 +134,7 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     };
     const onBlur = (): void => {
       kbHeldCodes.clear();
+      clearTouch();
     };
     win.addEventListener('keydown', onDown);
     win.addEventListener('keyup', onUp);
@@ -158,6 +181,27 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     }
     kbPrevHeldCodes.clear();
     for (const code of kbHeldCodes) kbPrevHeldCodes.add(code);
+
+    // 1b. Multi-touch thumb pads (disabled in Chaos Keys)
+    const touchCurrentHeld = new Set<StandardSlot>();
+    if (!chaosKeys) {
+      for (const slot of touchPointers.values()) {
+        touchCurrentHeld.add(slot);
+        held.add(slot);
+      }
+      for (const slot of touchPendingDown) {
+        justPressed.add(slot);
+        activeDevice = 'touch';
+      }
+      touchPendingDown.clear();
+      for (const prev of touchPrevHeldSlots) {
+        if (!touchCurrentHeld.has(prev)) {
+          justReleased.add(prev);
+        }
+      }
+    }
+    touchPrevHeldSlots.clear();
+    for (const slot of touchCurrentHeld) touchPrevHeldSlots.add(slot);
 
     // 2. Gamepad slots (disabled when chaosKeys is active — Review Focus #3)
     const pads = getGamepads();
@@ -256,6 +300,17 @@ export function createInputManager(options: InputManagerOptions): InputManager {
       return STANDARD_TO_KB_LABEL[std];
     }
 
+    if (activeDevice === 'touch') {
+      if (std === 'L0') return '◀';
+      if (std === 'L1') return '▼';
+      if (std === 'L2') return '▲';
+      if (std === 'L3') return '▶';
+      if (std === 'R0') return 'A';
+      if (std === 'R1') return 'B';
+      if (std === 'R2') return 'X';
+      return 'Y';
+    }
+
     // Gamepad glyphs
     if (std === 'L0') return '◀';
     if (std === 'L1') return gamepadLeftLayout === 'dpad' ? '▼' : '▶';
@@ -284,6 +339,9 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     attachWindowListeners,
     handleKeyDown,
     handleKeyUp,
+    handleTouchDown,
+    handleTouchUp,
+    clearTouch,
     poll,
     setOptions: (opts) => {
       if (opts.chaosKeys !== undefined) {

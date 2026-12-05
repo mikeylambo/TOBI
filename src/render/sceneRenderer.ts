@@ -513,11 +513,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Smooth 3/4 camera leading 2.2m ahead of runner
-    const leadZ = state.playerZ + 2.2;
-    const targetCamX = state.playerX * 0.45 + 2.2;
-    const targetCamY = state.playerY + 9.4;
-    const targetCamZ = leadZ - 9.2;
+    // Smooth 3/4 camera leading 2.2m ahead of runner (adapts for portrait mobile above thumb pads)
+    const isPortrait = camera.aspect < 1;
+    const leadZ = state.playerZ + (isPortrait ? 1.8 : 2.2);
+    const targetCamX = state.playerX * 0.45 + (isPortrait ? 1.4 : 2.2);
+    const targetCamY = state.playerY + (isPortrait ? 10.6 : 9.4);
+    const targetCamZ = leadZ - (isPortrait ? 10.2 : 9.2);
 
     const dampZ = 1 - Math.exp(-6.5 * dt);
     const dampX = 1 - Math.exp(-4.0 * dt);
@@ -530,7 +531,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const sy = reducedMotion ? 0 : (Math.random() - 0.5) * shakeIntensity;
 
     camera.position.set(camX + sx, camY + sy, camZ);
-    camera.lookAt(state.playerX * 0.35, state.playerY + 0.3, leadZ + 1.4);
+    camera.lookAt(state.playerX * 0.35, state.playerY + (isPortrait ? -0.4 : 0.3), leadZ + 1.4);
 
     // Follow player with shadow light
     sun.position.set(state.playerX + 10, state.playerY + 18, state.playerZ + 6);
@@ -543,6 +544,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
     camera.aspect = w / h;
+    camera.fov = camera.aspect < 1 ? 44 : 34;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
   };

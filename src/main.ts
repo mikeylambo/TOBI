@@ -85,14 +85,23 @@ const screenController = createScreenController(uiRoot, {
     const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
     startRun(s.mode, next, s.chaosKeys);
   },
+  onPause: () => {
+    engine.setPaused(true);
+    inputManager.clearTouch();
+    screenController.setScreen('paused');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  },
   onResume: () => {
     engine.setPaused(false);
     screenController.setScreen('playing');
   },
   onReturnHub: () => {
     engine.setPaused(true);
+    inputManager.clearTouch();
     screenController.setScreen('hub');
   },
+  onTouchDown: (slot, pointerId) => inputManager.handleTouchDown(slot, pointerId),
+  onTouchUp: (pointerId) => inputManager.handleTouchUp(pointerId),
   onUpdateSettings: (partial) => {
     saveData = saveStore.updateSettings(partial);
     audio.setVolumes(
