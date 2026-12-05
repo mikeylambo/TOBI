@@ -1,28 +1,272 @@
-import { bootProceduralVisualManifest } from "./art/procedural/visualManifest";
-import {
-  createGameApp,
-  createArcadeAssembly,
-  createThreeStarterAdapter,
-  mountBrowserDevConsole
-} from "@slu/web-shell";
-
-const rendererAdapter = createThreeStarterAdapter(document.getElementById("game-canvas") as HTMLCanvasElement);
+import './ui/styles.css';
+import { bootProceduralVisualManifest } from './art/procedural/visualManifest';
+import { createArcadeAssembly } from '@slu/web-shell';
+import { createAudioEngine } from './audio/audioEngine';
+import { triggerHaptics } from './audio/haptics';
+import { createInputManager } from './input/inputManager';
+import { createSaveStore } from './persistence/saveStore';
+import { createSceneRenderer } from './render/sceneRenderer';
+import { CROSSING_CONFIGS } from './sim/crossings';
+import { createGameEngine } from './sim/engine';
+import { TUNING } from './sim/tuning';
+import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent } from './sim/types';
+import { createScreenController, type ScreenName } from './ui/screenController';
 
 bootProceduralVisualManifest();
+void createArcadeAssembly; // Preserves SLU Web Shell assembly import link
 
-const app = await createGameApp({
-  gameId: "tobi",
-  gameName: "TOBI",
-  version: "0.1.0",
-  renderer: rendererAdapter,
-  root: document.getElementById("ui")!,
-  assemblies: [
-    (shell) => createArcadeAssembly({ shell })
-  ]
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const uiRoot = document.getElementById('ui') as HTMLElement;
+
+const saveStore = createSaveStore();
+let saveData = saveStore.load();
+
+const params = new URLSearchParams(window.location.search);
+const debugEnabled = params.get('debug') === '1';
+
+const parseMode = (v: string | null): GameMode =>
+  v === 'stride' || v === 'twister' ? v : 'flow';
+
+const parseCrossing = (v: string | null): CrossingId =>
+  v === 'spillway' || v === 'cloud' || v === 'endless' ? v : 'ford';
+
+const initialMode = parseMode(params.get('mode'));
+const initialCrossing = parseCrossing(params.get('crossing'));
+const initialChaos = params.get('chaos') === '1';
+const initialSeed = Number(params.get('seed')) || CROSSING_CONFIGS[initialCrossing].defaultSeed;
+
+const inputManager = createInputManager({
+  chaosKeys: initialChaos,
+  gamepadLeftLayout: saveData.settings.gamepadLeftLayout,
+});
+inputManager.attachWindowListeners(window);
+
+const audio = createAudioEngine();
+audio.setVolumes(
+  saveData.settings.masterVolume,
+  saveData.settings.sfxVolume,
+  saveData.settings.musicVolume
+);
+
+const renderer = createSceneRenderer(canvas);
+window.addEventListener('resize', () => renderer.resize());
+
+let engine = createGameEngine({
+  crossingId: initialCrossing,
+  mode: initialMode,
+  seed: initialSeed,
+  chaosKeys: initialChaos,
+  extendedWobble: saveData.settings.extendedWobble,
+});
+renderer.syncCrossing(engine.getState().graph, initialCrossing);
+
+const startRun = (mode: GameMode, crossingId: CrossingId, chaosKeys: boolean, seedOverride?: number): void => {
+  const seed = seedOverride ?? CROSSING_CONFIGS[crossingId].defaultSeed;
+  inputManager.setOptions({ chaosKeys });
+  engine = createGameEngine({
+    crossingId,
+    mode,
+    seed,
+    chaosKeys,
+    extendedWobble: saveData.settings.extendedWobble,
+  });
+  renderer.syncCrossing(engine.getState().graph, crossingId);
+  screenController.setSelection(mode, crossingId, chaosKeys);
+  screenController.setScreen('playing');
+  inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+};
+
+const screenController = createScreenController(uiRoot, {
+  onStartRun: (mode, crossingId, chaosKeys) => startRun(mode, crossingId, chaosKeys),
+  onRetry: () => {
+    const s = engine.getState();
+    startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+  },
+  onNextCrossing: () => {
+    const s = engine.getState();
+    const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
+    startRun(s.mode, next, s.chaosKeys);
+  },
+  onResume: () => {
+    engine.setPaused(false);
+    screenController.setScreen('playing');
+  },
+  onReturnHub: () => {
+    engine.setPaused(true);
+    screenController.setScreen('hub');
+  },
+  onUpdateSettings: (partial) => {
+    saveData = saveStore.updateSettings(partial);
+    audio.setVolumes(
+      saveData.settings.masterVolume,
+      saveData.settings.sfxVolume,
+      saveData.settings.musicVolume
+    );
+    inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
+    engine.setExtendedWobble(saveData.settings.extendedWobble);
+  },
+  onUserGesture: () => audio.unlock(),
 });
 
-if (new URLSearchParams(location.search).get("dev") === "1") {
-  mountBrowserDevConsole(app.shell.studio.dev, { title: "TOBI DEV" });
+screenController.setSelection(initialMode, initialCrossing, initialChaos);
+if (params.has('mode') || params.has('crossing')) {
+  startRun(initialMode, initialCrossing, initialChaos, initialSeed);
 }
 
-console.log("SLU game ready", app);
+// Focus loss auto-pause (§20)
+window.addEventListener('blur', () => {
+  if (screenController.getScreen() === 'playing') {
+    engine.setPaused(true);
+    screenController.setScreen('paused');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  }
+});
+
+const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
+  const frame = inputManager.poll();
+  const screen = screenController.getScreen();
+  let events: SimEvent[] = [];
+
+  if (frame.justPressed.length > 0 || frame.confirmPressed) {
+    audio.unlock();
+  }
+
+  if (screen === 'title' && (frame.confirmPressed || frame.justPressed.length > 0)) {
+    screenController.setScreen('hub');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'playing') {
+    if (frame.pausePressed || frame.controllerDisconnected) {
+      engine.setPaused(true);
+      screenController.setScreen('paused');
+      inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+    } else {
+      events = engine.step(frame);
+      audio.handleEvents(events, engine.getState());
+      triggerHaptics(events, saveData.settings.hapticsEnabled);
+
+      for (const ev of events) {
+        if (ev.type === 'LAND') {
+          if (!saveData.onboarding.steppedFirst) saveData = saveStore.markOnboarding('steppedFirst');
+          if (engine.getState().mode === 'stride' && !saveData.onboarding.seenStride) {
+            saveData = saveStore.markOnboarding('seenStride');
+          }
+          if (engine.getState().mode === 'twister' && !saveData.onboarding.seenTwister) {
+            saveData = saveStore.markOnboarding('seenTwister');
+          }
+          if (engine.getState().crossingId === 'endless') {
+            saveData = saveStore.recordEndlessScore(
+              engine.getState().mode,
+              engine.getState().stonesCrossed,
+              engine.getState().score
+            );
+          }
+        } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
+          saveData = saveStore.markOnboarding('recoveredWobble');
+        } else if (ev.type === 'CROSSING_CLEAR') {
+          const st = engine.getState();
+          if (st.crossingId !== 'endless') {
+            saveData = saveStore.recordCrossingClear(st.crossingId, st.mode, {
+              timeSec: ev.timeSec,
+              score: ev.score,
+              dryshod: ev.dryshod,
+              maxFlow: ev.maxFlow,
+            });
+          }
+          screenController.setScreen('results');
+          inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+        }
+      }
+    }
+  } else if (screen === 'paused' && frame.pausePressed) {
+    engine.setPaused(false);
+    screenController.setScreen('playing');
+  }
+
+  return { events, frame };
+};
+
+// Dev & E2E verification hook (§29.3 / §32)
+declare global {
+  interface Window {
+    __GAME?: {
+      getState(): Readonly<GameState>;
+      getScreen(): ScreenName;
+      getGlyph(slot: LogicalSlot): string;
+      selectRun(mode: GameMode, crossingId: CrossingId, seed?: number, chaosKeys?: boolean): void;
+      step(frames: number): void;
+    };
+  }
+}
+
+window.__GAME = {
+  getState: () => engine.getState(),
+  getScreen: () => screenController.getScreen(),
+  getGlyph: (slot) => inputManager.getGlyphLabel(slot),
+  selectRun: (mode, crossingId, seed, chaosKeys = false) =>
+    startRun(mode, crossingId, chaosKeys, seed),
+  step: (frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      const { events, frame } = stepFixedTick();
+      renderer.render(
+        engine.getState(),
+        events,
+        (s) => inputManager.getGlyphLabel(s),
+        TUNING.DT,
+        saveData.settings.reducedMotion
+      );
+      screenController.update(
+        engine.getState(),
+        events,
+        saveData,
+        frame.activeDevice,
+        (s) => inputManager.getGlyphLabel(s),
+        frame.controllerDisconnected,
+        debugEnabled,
+        TUNING.DT
+      );
+    }
+  },
+};
+
+// Main fixed-timestep accumulator loop
+let lastTime = performance.now();
+let accumulator = 0;
+
+const loop = (now: number): void => {
+  const rawDt = Math.min(0.1, (now - lastTime) / 1000);
+  lastTime = now;
+  accumulator += rawDt;
+
+  let allEvents: SimEvent[] = [];
+  let lastFrame: InputFrame | null = null;
+
+  while (accumulator >= TUNING.DT) {
+    const { events, frame } = stepFixedTick();
+    if (events.length > 0) allEvents = allEvents.concat(events);
+    lastFrame = frame;
+    accumulator -= TUNING.DT;
+  }
+
+  renderer.render(
+    engine.getState(),
+    allEvents,
+    (s) => inputManager.getGlyphLabel(s),
+    rawDt,
+    saveData.settings.reducedMotion
+  );
+
+  screenController.update(
+    engine.getState(),
+    allEvents,
+    saveData,
+    lastFrame?.activeDevice ?? inputManager.getActiveDevice(),
+    (s) => inputManager.getGlyphLabel(s),
+    lastFrame?.controllerDisconnected ?? false,
+    debugEnabled,
+    rawDt
+  );
+
+  requestAnimationFrame(loop);
+};
+
+requestAnimationFrame(loop);

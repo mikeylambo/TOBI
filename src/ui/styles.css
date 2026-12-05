@@ -1,0 +1,255 @@
+:root {
+  --stone-bg: rgba(246, 242, 234, 0.94);
+  --stone-ink: #1a1d21;
+  --stone-muted: #5a6068;
+  --accent-jade: #1e7f8c;
+  --accent-coral: #d96b43;
+  --accent-gold: #e09132;
+  --shadow-soft: 0 12px 32px rgba(15, 25, 32, 0.22);
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: 'Inter', 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  color: var(--stone-ink);
+  user-select: none;
+}
+
+.tobi-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  background: radial-gradient(circle at center, rgba(16, 30, 36, 0.18), rgba(16, 30, 36, 0.52));
+  backdrop-filter: blur(4px);
+  padding: 24px;
+}
+
+.tobi-card {
+  background: var(--stone-bg);
+  border: 2px solid rgba(26, 29, 33, 0.14);
+  border-radius: 24px;
+  box-shadow: var(--shadow-soft);
+  padding: 28px 34px;
+  max-width: 680px;
+  width: 100%;
+  text-align: center;
+}
+
+.tobi-title {
+  font-size: 56px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  margin: 0 0 8px;
+}
+
+.tobi-tagline {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent-jade);
+  margin: 0 0 22px;
+  text-transform: uppercase;
+}
+
+.tobi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  border: 2px solid var(--stone-ink);
+  background: var(--stone-ink);
+  color: #faf7f0;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: transform 120ms ease-out, background 120ms ease-out;
+}
+
+.tobi-btn:hover {
+  transform: translateY(-1px);
+  background: #2f353f;
+}
+
+.tobi-btn.secondary {
+  background: transparent;
+  color: var(--stone-ink);
+}
+
+.tobi-btn.secondary:hover {
+  background: rgba(26, 29, 33, 0.08);
+}
+
+.tobi-btn.active {
+  background: var(--accent-jade);
+  border-color: var(--accent-jade);
+  color: #fff;
+}
+
+.tobi-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin: 12px 0;
+}
+
+.tobi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+  text-align: left;
+}
+
+.tobi-crossing-card {
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 2px solid rgba(26, 29, 33, 0.14);
+  background: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  transition: border-color 120ms, transform 120ms;
+}
+
+.tobi-crossing-card:hover {
+  transform: translateY(-1px);
+}
+
+.tobi-crossing-card.selected {
+  border-color: var(--accent-jade);
+  background: rgba(240, 250, 251, 0.95);
+}
+
+.tobi-crossing-title {
+  font-weight: 800;
+  font-size: 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.tobi-crossing-sub {
+  font-size: 12px;
+  color: var(--stone-muted);
+  margin-top: 3px;
+}
+
+.tobi-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-gold);
+  color: #fff;
+}
+
+/* Minimal Gameplay HUD (strictly within §21 HUD budget) */
+.tobi-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  padding: 18px 22px;
+}
+
+.tobi-hud-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.tobi-pill {
+  background: var(--stone-bg);
+  border: 2px solid rgba(26, 29, 33, 0.14);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.tobi-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tobi-progress-track {
+  width: 180px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(26, 29, 33, 0.14);
+  overflow: hidden;
+}
+
+.tobi-progress-fill {
+  height: 100%;
+  background: var(--accent-jade);
+  transition: width 120ms ease-out;
+}
+
+.tobi-flow-badge {
+  background: var(--accent-gold);
+  color: #fff;
+  border-color: transparent;
+}
+
+.tobi-callout {
+  position: absolute;
+  left: 50%;
+  top: 28%;
+  transform: translateX(-50%);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fff;
+  text-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+  transition: opacity 200ms ease-out;
+}
+
+.tobi-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  background: rgba(26, 29, 33, 0.86);
+  color: #faf7f0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.tobi-debug {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  background: rgba(12, 16, 20, 0.84);
+  color: #a7f3d0;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  white-space: pre;
+}
+
+.tobi-setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(26, 29, 33, 0.08);
+  font-size: 14px;
+  font-weight: 600;
+}
