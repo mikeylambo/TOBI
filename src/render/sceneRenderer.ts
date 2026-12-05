@@ -1,6 +1,15 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { getGlyphTexture, disposeGlyphTextures, type GlyphAccent } from './glyphTexture';
 import { createRunnerMesh } from './runnerMesh';
+import {
+  createLimestoneTextures,
+  createSkyDomeMaterial,
+  createWaterShaderMaterial,
+} from './shaders';
 import { isLeapGap } from '../sim/crossings';
 import type {
   CrossingGraph,
@@ -28,6 +37,7 @@ interface StoneVisual {
   node: StoneNode;
   group: THREE.Group;
   glyphMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   baseY: number;
   dipOffset: number;
   lastGlyphKey: string;
@@ -49,37 +59,98 @@ interface SplashParticle {
   maxAge: number;
 }
 
+interface AmbientPetal {
+  mesh: THREE.Mesh;
+  baseX: number;
+  baseY: number;
+  zOffset: number;
+  phase: number;
+  speed: number;
+}
+
 const BIOME_PALETTES = {
-  ford: { sky: 0x9cd3e8, fog: 0x9cd3e8, water: 0x1e5b63, sun: 0xfff5e0, sunIntensity: 1.55 },
-  spillway: { sky: 0xd9c2a3, fog: 0xd9c2a3, water: 0x204d5c, sun: 0xffe0b2, sunIntensity: 1.65 },
-  cloud: { sky: 0xf2b880, fog: 0xf6cfa8, water: 0xe8d9c8, sun: 0xffd28e, sunIntensity: 1.85 },
+  ford: {
+    zenith: 0x3b8ec9,
+    horizon: 0xd4eff7,
+    fog: 0xcbe8f2,
+    deepWater: 0x0e4d5a,
+    shallowWater: 0x269294,
+    sun: 0xfff5db,
+    sunIntensity: 1.7,
+    flowSpeed: 1.0,
+    petalColor: 0xffc6d3,
+  },
+  spillway: {
+    zenith: 0x4573a6,
+    horizon: 0xf2d3b1,
+    fog: 0xe6cbb0,
+    deepWater: 0x113e52,
+    shallowWater: 0x2a7a8a,
+    sun: 0xffe0b2,
+    sunIntensity: 1.8,
+    flowSpeed: 1.85,
+    petalColor: 0xffe4b5,
+  },
+  cloud: {
+    zenith: 0x5c4d8a,
+    horizon: 0xf7b98c,
+    fog: 0xf5c49d,
+    deepWater: 0x3b3556,
+    shallowWater: 0x705c8a,
+    sun: 0xffd089,
+    sunIntensity: 1.95,
+    flowSpeed: 0.8,
+    petalColor: 0xffe08a,
+  },
 };
 
 export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(BIOME_PALETTES.ford.sky);
-  scene.fog = new THREE.Fog(BIOME_PALETTES.ford.fog, 22, 58);
+  scene.fog = new THREE.Fog(BIOME_PALETTES.ford.fog, 24, 64);
 
-  const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 160);
+
+  // Subtle selective bloom post-processing (high threshold keeps glyphs razor-sharp)
+  const composer = new EffectComposer(renderer);
+  const renderPass = new RenderPass(scene, camera);
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(canvas.clientWidth || 1280, canvas.clientHeight || 720),
+    0.26, // strength
+    0.55, // radius
+    0.88  // threshold — only bright sparkles, lanterns, and save bursts bloom
+  );
+  const outputPass = new OutputPass();
+  composer.addPass(renderPass);
+  composer.addPass(bloomPass);
+  composer.addPass(outputPass);
+
+  // Atmospheric Sky Dome
+  const skyMat = createSkyDomeMaterial();
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 16), skyMat);
+  scene.add(skyDome);
 
   // Lights
-  const hemi = new THREE.HemisphereLight(0xdff4ff, 0x2c4b47, 0.85);
+  const hemi = new THREE.HemisphereLight(0xdff5ff, 0x264844, 0.95);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfff5e0, 1.55);
+  const sun = new THREE.DirectionalLight(0xfff5db, 1.7);
   sun.position.set(10, 18, 6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(512, 512);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.near = 2;
-  sun.shadow.camera.far = 45;
-  const d = 14;
+  sun.shadow.camera.far = 48;
+  const d = 15;
   sun.shadow.camera.left = -d;
   sun.shadow.camera.right = d;
   sun.shadow.camera.top = d;
@@ -88,32 +159,61 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   scene.add(sun);
   scene.add(sun.target);
 
-  // Water plane
-  const waterGeo = new THREE.PlaneGeometry(90, 260, 16, 36);
+  // Warm rim backlight for crisp silhouette separation
+  const rimLight = new THREE.DirectionalLight(0xffe6bd, 0.45);
+  rimLight.position.set(-8, 10, 14);
+  scene.add(rimLight);
+
+  // Custom GLSL Water Plane
+  const waterGeo = new THREE.PlaneGeometry(90, 220, 32, 64);
   waterGeo.rotateX(-Math.PI / 2);
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: BIOME_PALETTES.ford.water,
-    roughness: 0.25,
-    metalness: 0.15,
-    flatShading: true,
-  });
+  const waterMat = createWaterShaderMaterial();
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.set(0, -0.32, 60);
-  waterMesh.receiveShadow = true;
   scene.add(waterMesh);
-  const waterBasePos = waterGeo.attributes.position.array.slice() as Float32Array;
 
   // Clouds layer (for Cloud Crossing & Endless sky tiers)
   const cloudGroup = new THREE.Group();
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.9, flatShading: true });
-  for (let i = 0; i < 24; i++) {
-    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 + (i % 3) * 0.7, 0), cloudMat);
-    puff.scale.set(1.8, 0.55, 1.3);
-    puff.position.set(((i * 7.3) % 28) - 14, 6.2 + (i % 4) * 0.65, i * 4.2 - 6);
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8ef,
+    roughness: 0.92,
+    flatShading: true,
+  });
+  for (let i = 0; i < 28; i++) {
+    const puff = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.5 + (i % 3) * 0.75, 0),
+      cloudMat
+    );
+    puff.scale.set(2.1, 0.55, 1.4);
+    puff.position.set(((i * 7.7) % 30) - 15, 5.4 + (i % 4) * 0.7, i * 4.2 - 6);
     cloudGroup.add(puff);
   }
   cloudGroup.visible = false;
   scene.add(cloudGroup);
+
+  // Ambient drifting sakura petals / sunlit motes
+  const petalGroup = new THREE.Group();
+  const petalMat = new THREE.MeshBasicMaterial({
+    color: BIOME_PALETTES.ford.petalColor,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const petalGeo = new THREE.PlaneGeometry(0.14, 0.09);
+  const petals: AmbientPetal[] = [];
+  for (let i = 0; i < 36; i++) {
+    const m = new THREE.Mesh(petalGeo, petalMat);
+    petalGroup.add(m);
+    petals.push({
+      mesh: m,
+      baseX: ((i * 5.1) % 16) - 8,
+      baseY: 1.2 + (i % 6) * 0.75,
+      zOffset: ((i * 3.7) % 24) - 6,
+      phase: i * 1.1,
+      speed: 0.6 + (i % 4) * 0.2,
+    });
+  }
+  scene.add(petalGroup);
 
   // World groups
   const banksGroup = new THREE.Group();
@@ -128,17 +228,60 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const runner = createRunnerMesh();
   scene.add(runner.root);
 
-  // Reusable materials
-  const stableMat = new THREE.MeshStandardMaterial({ color: 0xf2ede2, roughness: 0.72, flatShading: true });
-  const sinkerMat = new THREE.MeshStandardMaterial({ color: 0xc9c3b8, roughness: 0.85, flatShading: true });
-  const crackMat = new THREE.MeshBasicMaterial({ color: 0x3b3732 });
-  const mossyMat = new THREE.MeshStandardMaterial({ color: 0xdfe3d6, roughness: 0.6, flatShading: true });
-  const mossTuftMat = new THREE.MeshStandardMaterial({ color: 0x4a8c4f, roughness: 0.85, flatShading: true });
-  const shortcutRingMat = new THREE.MeshBasicMaterial({ color: 0xf2994a, side: THREE.DoubleSide });
-  const leapChevronMat = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0x4f8a4b, roughness: 0.9, flatShading: true });
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c5, roughness: 0.8, flatShading: true });
-  const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffcf70 });
+  // Procedural Limestone PBR materials
+  const stoneTex = createLimestoneTextures();
+  const stableMat = new THREE.MeshStandardMaterial({
+    color: 0xf6f1e6,
+    map: stoneTex.map,
+    bumpMap: stoneTex.bumpMap,
+    bumpScale: 0.04,
+    roughness: 0.68,
+    metalness: 0.04,
+  });
+  const sinkerMat = new THREE.MeshStandardMaterial({
+    color: 0xc9c2b5,
+    map: stoneTex.map,
+    bumpMap: stoneTex.bumpMap,
+    bumpScale: 0.08,
+    roughness: 0.85,
+  });
+  const mossyMat = new THREE.MeshStandardMaterial({
+    color: 0xe3e7da,
+    map: stoneTex.map,
+    bumpMap: stoneTex.bumpMap,
+    bumpScale: 0.05,
+    roughness: 0.52,
+  });
+  const wetCollarMat = new THREE.MeshStandardMaterial({
+    color: 0x35484f,
+    roughness: 0.3,
+    metalness: 0.12,
+  });
+  const crackMat = new THREE.MeshBasicMaterial({ color: 0x2c2925 });
+  const mossTuftMat = new THREE.MeshStandardMaterial({ color: 0x3f8549, roughness: 0.82, flatShading: true });
+  const sakuraMat = new THREE.MeshStandardMaterial({ color: 0xf7b2c4, roughness: 0.78, flatShading: true });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4433, roughness: 0.9, flatShading: true });
+  const toriiMat = new THREE.MeshStandardMaterial({ color: 0xd94832, roughness: 0.45, metalness: 0.05 });
+  const toriiCapMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.6 });
+  const shortcutRingMat = new THREE.MeshBasicMaterial({ color: 0xffba52, side: THREE.DoubleSide });
+  const leapChevronMat = new THREE.MeshBasicMaterial({
+    color: 0xffe07d,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+  });
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0x4b8749, roughness: 0.88, flatShading: true });
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0xddd6c9,
+    map: stoneTex.map,
+    roughness: 0.78,
+  });
+  const mountainMat = new THREE.MeshStandardMaterial({
+    color: 0x5f8596,
+    roughness: 0.95,
+    flatShading: true,
+  });
+  const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffdd88 });
 
   const stoneVisuals = new Map<number, StoneVisual>();
   const rings: ExpandingRing[] = [];
@@ -158,75 +301,147 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
   };
 
+  const addTree = (parent: THREE.Group, x: number, y: number, z: number, isSakura: boolean): void => {
+    const tree = new THREE.Group();
+    tree.position.set(x, y, z);
+
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 1.5, 6), trunkMat);
+    trunk.position.y = 0.75;
+    trunk.castShadow = true;
+    tree.add(trunk);
+
+    const canopyMat = isSakura ? sakuraMat : mossTuftMat;
+    const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), canopyMat);
+    c1.position.set(0, 1.85, 0);
+    c1.scale.set(1.15, 0.85, 1.15);
+    c1.castShadow = true;
+    tree.add(c1);
+
+    const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 0), canopyMat);
+    c2.position.set(0.45, 1.55, 0.2);
+    c2.castShadow = true;
+    tree.add(c2);
+
+    parent.add(tree);
+  };
+
+  const addToriiGate = (parent: THREE.Group, x: number, y: number, z: number): void => {
+    const gate = new THREE.Group();
+    gate.position.set(x, y, z);
+
+    for (const px of [-1.45, 1.45]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 3.2, 8), toriiMat);
+      pillar.position.set(px, 1.6, 0);
+      pillar.castShadow = true;
+      gate.add(pillar);
+
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.35, 8), toriiCapMat);
+      base.position.set(px, 0.18, 0);
+      gate.add(base);
+    }
+
+    // Lower crossbeam (nuki)
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.22), toriiMat);
+    lower.position.set(0, 2.55, 0);
+    lower.castShadow = true;
+    gate.add(lower);
+
+    // Upper curved lintel (kasagi)
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.26, 0.32), toriiMat);
+    upper.position.set(0, 3.15, 0);
+    upper.castShadow = true;
+    gate.add(upper);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.12, 0.38), toriiCapMat);
+    cap.position.set(0, 3.32, 0);
+    gate.add(cap);
+
+    parent.add(gate);
+  };
+
   const buildBanks = (graph: CrossingGraph, crossingId: CrossingId): void => {
     clearGroup(banksGroup);
     const startY = crossingId === 'cloud' ? 10 : 0;
 
     // Starting bank platform
-    const startBank = new THREE.Mesh(new THREE.BoxGeometry(9, 1.2, 4.2), grassMat);
-    startBank.position.set(0, startY - 0.6, -1.7);
+    const startBank = new THREE.Mesh(new THREE.BoxGeometry(10, 1.2, 4.4), grassMat);
+    startBank.position.set(0, startY - 0.6, -1.8);
     startBank.receiveShadow = true;
     banksGroup.add(startBank);
 
-    const startLip = new THREE.Mesh(new THREE.BoxGeometry(9, 0.22, 0.7), concreteMat);
-    startLip.position.set(0, startY - 0.05, 0.25);
+    const startLip = new THREE.Mesh(new THREE.BoxGeometry(10, 0.24, 0.75), concreteMat);
+    startLip.position.set(0, startY - 0.04, 0.25);
     startLip.receiveShadow = true;
     banksGroup.add(startLip);
 
-    // Decorative riverside embankments, boulders, and reeds along both sides for lush parkour-park depth
+    // Decorative riverside embankments, stylized trees, and distant mountain silhouettes
     if (crossingId !== 'cloud') {
-      const bankLen = crossingId === 'endless' ? 160 : graph.finishZ + 12;
+      const bankLen = crossingId === 'endless' ? 160 : graph.finishZ + 14;
       for (const side of [-1, 1]) {
-        const slope = new THREE.Mesh(new THREE.BoxGeometry(8, 2.4, bankLen), grassMat);
-        slope.position.set(side * 9.5, startY + 0.35, bankLen * 0.45 - 4);
+        const slope = new THREE.Mesh(new THREE.BoxGeometry(9, 2.6, bankLen), grassMat);
+        slope.position.set(side * 9.8, startY + 0.45, bankLen * 0.45 - 4);
         slope.rotation.z = side * 0.22;
         slope.receiveShadow = true;
         banksGroup.add(slope);
 
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.5, bankLen), concreteMat);
-        curb.position.set(side * 5.4, startY - 0.15, bankLen * 0.45 - 4);
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, bankLen), concreteMat);
+        curb.position.set(side * 5.2, startY - 0.14, bankLen * 0.45 - 4);
         curb.receiveShadow = true;
         banksGroup.add(curb);
 
-        // Stylized low-poly trees / bushes along embankments
-        for (let z = 2; z < Math.min(bankLen - 6, 72); z += 6.5) {
-          const bush = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.75 + ((z * 3) % 3) * 0.22, 0),
-            mossTuftMat
+        for (let z = 3; z < Math.min(bankLen - 6, 72); z += 7.5) {
+          addTree(
+            banksGroup,
+            side * (6.7 + (z % 2) * 0.9),
+            startY + 0.55,
+            z,
+            (z + side) % 3 === 0
           );
-          bush.position.set(side * (6.6 + (z % 2) * 0.8), startY + 0.9, z);
-          bush.castShadow = true;
-          banksGroup.add(bush);
         }
+      }
+
+      // Distant scenic mountain silhouettes on the far horizon
+      for (let m = -2; m <= 2; m++) {
+        const peak = new THREE.Mesh(
+          new THREE.ConeGeometry(9 + Math.abs(m) * 2.2, 13 + (2 - Math.abs(m)) * 4.5, 6),
+          mountainMat
+        );
+        peak.position.set(m * 13, startY + 4.2, (crossingId === 'endless' ? 88 : graph.finishZ + 24));
+        banksGroup.add(peak);
       }
     }
 
-    // Finish bank + iconic stairs (for discrete crossings)
+    // Finish bank + iconic stairs + Torii gate & warm lanterns
     if (crossingId !== 'endless') {
       const fz = graph.finishZ;
       const fy = graph.finishY;
-      const farBank = new THREE.Mesh(new THREE.BoxGeometry(12, 1.4, 8), grassMat);
-      farBank.position.set(0, fy - 0.65, fz + 3.2);
+      const farBank = new THREE.Mesh(new THREE.BoxGeometry(13, 1.5, 9), grassMat);
+      farBank.position.set(0, fy - 0.7, fz + 3.6);
       farBank.receiveShadow = true;
       banksGroup.add(farBank);
 
-      // Finish stairs ascending the far bank (echoing the reference photo)
       for (let step = 0; step < 6; step++) {
-        const stair = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 0.65), concreteMat);
+        const stair = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.24, 0.68), concreteMat);
         stair.position.set(0, fy + step * 0.22, fz + 0.4 + step * 0.58);
         stair.castShadow = true;
         stair.receiveShadow = true;
         banksGroup.add(stair);
       }
 
-      if (crossingId === 'cloud') {
-        for (const lx of [-1.8, 1.8]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.6, 0.28), concreteMat);
-          post.position.set(lx, fy + 0.8, fz + 0.3);
-          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), lanternGlowMat);
-          lamp.position.set(lx, fy + 1.65, fz + 0.3);
-          banksGroup.add(post, lamp);
-        }
+      // Iconic Torii gate framing the top of the finish stairs!
+      addToriiGate(banksGroup, 0, fy + 1.32, fz + 4.1);
+
+      // Warm stone shrine lanterns flanking the stairs
+      for (const lx of [-1.85, 1.85]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.3, 6), concreteMat);
+        post.position.set(lx, fy + 0.65, fz + 0.5);
+        post.castShadow = true;
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), lanternGlowMat);
+        lamp.position.set(lx, fy + 1.42, fz + 0.5);
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.28, 4), toriiCapMat);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.set(lx, fy + 1.72, fz + 0.5);
+        banksGroup.add(post, lamp, roof);
       }
     }
   };
@@ -235,36 +450,72 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const group = new THREE.Group();
     group.position.set(node.x, node.y, node.z);
 
-    const segments = node.type === 'sinker' ? 7 : 10;
-    const height = node.isShortcut ? 0.34 : 0.42;
+    const segments = node.type === 'sinker' ? 7 : 12;
+    const height = node.isShortcut ? 0.36 : 0.44;
     const mat =
       node.type === 'sinker' ? sinkerMat : node.type === 'mossy' ? mossyMat : stableMat;
 
-    const baseGeo = new THREE.CylinderGeometry(node.radius, node.radius * 0.92, height, segments);
-    const baseMesh = new THREE.Mesh(baseGeo, mat);
-    baseMesh.position.y = -height * 0.5;
+    // Beveled top cap + sculpted stone body
+    const topCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(node.radius * 0.96, node.radius * 1.02, 0.08, segments),
+      mat
+    );
+    topCap.position.y = -0.04;
+    topCap.castShadow = true;
+    topCap.receiveShadow = true;
+    group.add(topCap);
+
+    const baseMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(node.radius * 1.02, node.radius * 0.9, height - 0.08, segments),
+      mat
+    );
+    baseMesh.position.y = -0.08 - (height - 0.08) * 0.5;
     baseMesh.castShadow = true;
     baseMesh.receiveShadow = true;
     group.add(baseMesh);
 
+    // Dark wet-waterline collar (or glowing sky-rune underside on Cloud Crossing)
+    const wetCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(node.radius * 1.04, node.radius * 1.09, 0.13, segments),
+      currentCrossingId === 'cloud' || node.y > 4 ? lanternGlowMat : wetCollarMat
+    );
+    wetCollar.position.y = -height + 0.05;
+    group.add(wetCollar);
+
+    // Subtle animated foam ring hugging river stones
+    let foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
+    if (currentCrossingId !== 'cloud' && node.y < 2) {
+      const fGeo = new THREE.RingGeometry(node.radius * 1.04, node.radius * 1.24, 24);
+      fGeo.rotateX(-Math.PI / 2);
+      const fMat = new THREE.MeshBasicMaterial({
+        color: 0xeaf9fc,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      });
+      foamRing = new THREE.Mesh(fGeo, fMat);
+      foamRing.position.y = -0.26;
+      group.add(foamRing);
+    }
+
     // Distinct shape tells per stone type (Design Law #2: Shape before color)
     if (node.type === 'sinker') {
-      const crack1 = new THREE.Mesh(new THREE.BoxGeometry(node.radius * 1.4, 0.02, 0.05), crackMat);
-      crack1.position.set(0, 0.01, 0);
+      const crack1 = new THREE.Mesh(new THREE.BoxGeometry(node.radius * 1.4, 0.025, 0.055), crackMat);
+      crack1.position.set(0, 0.012, 0);
       crack1.rotation.y = 0.55;
-      const crack2 = new THREE.Mesh(new THREE.BoxGeometry(node.radius * 1.1, 0.02, 0.045), crackMat);
-      crack2.position.set(0.08, 0.01, -0.05);
+      const crack2 = new THREE.Mesh(new THREE.BoxGeometry(node.radius * 1.1, 0.025, 0.045), crackMat);
+      crack2.position.set(0.08, 0.012, -0.05);
       crack2.rotation.y = -0.85;
       group.add(crack1, crack2);
     } else if (node.type === 'mossy') {
-      for (let m = 0; m < 6; m++) {
-        const ang = (m / 6) * Math.PI * 2 + 0.3;
+      for (let m = 0; m < 7; m++) {
+        const ang = (m / 7) * Math.PI * 2 + 0.3;
         const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), mossTuftMat);
-        tuft.scale.set(1.2, 0.6, 1.2);
+        tuft.scale.set(1.25, 0.55, 1.25);
         tuft.position.set(
-          Math.cos(ang) * (node.radius * 0.86),
+          Math.cos(ang) * (node.radius * 0.88),
           0.02,
-          Math.sin(ang) * (node.radius * 0.86)
+          Math.sin(ang) * (node.radius * 0.88)
         );
         group.add(tuft);
       }
@@ -272,11 +523,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     if (node.isShortcut) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(node.radius * 1.05, node.radius * 1.2, 24),
+        new THREE.RingGeometry(node.radius * 1.06, node.radius * 1.22, 24),
         shortcutRingMat
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.02;
+      ring.position.y = 0.025;
       group.add(ring);
     }
 
@@ -294,7 +545,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Top glyph decal — rotated +PI around Y so glyphs face right-side-up toward the camera (-Z looking +Z)
+    // Top glyph decal — rotated +PI around Y so glyphs face right-side-up toward the camera
     const glyphGeo = new THREE.PlaneGeometry(node.radius * 1.48, node.radius * 1.48);
     glyphGeo.rotateX(-Math.PI / 2);
     glyphGeo.rotateY(Math.PI);
@@ -304,26 +555,45 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       depthWrite: false,
     });
     const glyphMesh = new THREE.Mesh(glyphGeo, glyphMat);
-    glyphMesh.position.y = 0.032;
+    glyphMesh.position.y = 0.035;
     group.add(glyphMesh);
-
-    // Subtle dark wet-waterline collar at base of each stone for diorama depth
-    const wetCollar = new THREE.Mesh(
-      new THREE.CylinderGeometry(node.radius * 1.03, node.radius * 1.08, 0.14, segments),
-      new THREE.MeshStandardMaterial({ color: 0x3b494e, roughness: 0.4, flatShading: true })
-    );
-    wetCollar.position.y = -height + 0.05;
-    group.add(wetCollar);
 
     stonesGroup.add(group);
     return {
       node,
       group,
       glyphMesh,
+      foamRing,
       baseY: node.y,
       dipOffset: 0,
       lastGlyphKey: '',
     };
+  };
+
+  const applyBiomePalette = (crossingId: CrossingId): void => {
+    const pal =
+      crossingId === 'cloud'
+        ? BIOME_PALETTES.cloud
+        : crossingId === 'spillway'
+          ? BIOME_PALETTES.spillway
+          : BIOME_PALETTES.ford;
+
+    skyMat.uniforms.uZenithColor.value.setHex(pal.zenith);
+    skyMat.uniforms.uHorizonColor.value.setHex(pal.horizon);
+    skyMat.uniforms.uSunColor.value.setHex(pal.sun);
+
+    waterMat.uniforms.uDeepColor.value.setHex(pal.deepWater);
+    waterMat.uniforms.uShallowColor.value.setHex(pal.shallowWater);
+    waterMat.uniforms.uSkyColor.value.setHex(pal.horizon);
+    waterMat.uniforms.uSunColor.value.setHex(pal.sun);
+    waterMat.uniforms.uFlowSpeed.value = pal.flowSpeed;
+
+    scene.fog = new THREE.Fog(pal.fog, 24, 64);
+    sun.color.setHex(pal.sun);
+    sun.intensity = pal.sunIntensity;
+    petalMat.color.setHex(pal.petalColor);
+    waterMesh.visible = crossingId !== 'cloud';
+    cloudGroup.visible = crossingId === 'cloud';
   };
 
   const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId): void => {
@@ -338,21 +608,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
 
     buildBanks(graph, crossingId);
-
-    const pal =
-      crossingId === 'cloud'
-        ? BIOME_PALETTES.cloud
-        : crossingId === 'spillway'
-          ? BIOME_PALETTES.spillway
-          : BIOME_PALETTES.ford;
-
-    scene.background = new THREE.Color(pal.sky);
-    scene.fog = new THREE.Fog(pal.fog, 22, 58);
-    waterMat.color.setHex(pal.water);
-    sun.color.setHex(pal.sun);
-    sun.intensity = pal.sunIntensity;
-    waterMesh.visible = crossingId !== 'cloud';
-    cloudGroup.visible = crossingId === 'cloud';
+    applyBiomePalette(crossingId);
   };
 
   const spawnRing = (x: number, y: number, z: number, color: number, maxScale: number, maxAge = 0.55): void => {
@@ -366,10 +622,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   };
 
   const spawnSplashPlume = (x: number, y: number, z: number, isSky: boolean): void => {
-    const color = isSky ? 0xfff8ef : 0xdff8ff;
+    const color = isSky ? 0xfff8ef : 0xe4fbff;
     spawnRing(x, y, z, color, isSky ? 3.2 : 2.6, 0.65);
     const count = isSky ? 12 : 16;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
     const geo = new THREE.DodecahedronGeometry(isSky ? 0.22 : 0.12, 0);
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
@@ -396,6 +652,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     reducedMotion: boolean
   ): void => {
     elapsedRenderTime += dt;
+    waterMat.uniforms.uTime.value = elapsedRenderTime;
 
     // Handle Endless graph growth seamlessly
     if (state.graph.stones.length !== syncedStoneCount) {
@@ -411,12 +668,14 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     // Endless altitude sky/cloud blending
     if (currentCrossingId === 'endless') {
       const skyBlend = Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
-      cloudGroup.visible = skyBlend > 0.15;
-      const cA = new THREE.Color(BIOME_PALETTES.ford.sky);
-      const cB = new THREE.Color(BIOME_PALETTES.cloud.sky);
-      const mixed = cA.lerp(cB, skyBlend);
-      scene.background = mixed;
-      if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(mixed);
+      cloudGroup.visible = skyBlend > 0.25;
+      const zA = new THREE.Color(BIOME_PALETTES.ford.zenith);
+      const zB = new THREE.Color(BIOME_PALETTES.cloud.zenith);
+      const hA = new THREE.Color(BIOME_PALETTES.ford.horizon);
+      const hB = new THREE.Color(BIOME_PALETTES.cloud.horizon);
+      skyMat.uniforms.uZenithColor.value.copy(zA.lerp(zB, skyBlend));
+      skyMat.uniforms.uHorizonColor.value.copy(hA.lerp(hB, skyBlend));
+      if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyMat.uniforms.uHorizonColor.value);
     }
 
     // Process sim events for VFX & shake
@@ -425,7 +684,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         const sv = stoneVisuals.get(ev.stoneId);
         if (sv) {
           sv.dipOffset = -0.14;
-          spawnRing(sv.node.x, sv.node.y, sv.node.z, ev.isShortcut ? 0xffcf70 : 0xe6fbff, 1.9, 0.45);
+          spawnRing(sv.node.x, sv.node.y, sv.node.z, ev.isShortcut ? 0xffdd88 : 0xeafbff, 1.9, 0.45);
         }
       } else if (ev.type === 'WOBBLE_START') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
@@ -433,14 +692,14 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         if (sv) spawnRing(sv.node.x, sv.node.y, sv.node.z, 0xf59e0b, 1.7, 0.4);
       } else if (ev.type === 'COMPOSED_SAVE') {
         const sv = stoneVisuals.get(ev.stoneId);
-        if (sv) spawnRing(sv.node.x, sv.node.y, sv.node.z, 0xffffff, 2.3, 0.45);
+        if (sv) spawnRing(sv.node.x, sv.node.y, sv.node.z, 0xffffff, 2.4, 0.48);
       } else if (ev.type === 'SPLASH') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.28);
         spawnSplashPlume(ev.x, ev.y, ev.z, ev.isSky);
       }
     }
 
-    // Update stone visuals, live glyphs, sinker drop, and floating bob
+    // Update stone visuals, live glyphs, sinker drop, foam pulse, and floating bob
     const stonesById = new Map<number, StoneNode>(state.graph.stones.map((s) => [s.id, s]));
     const activeNextIds = new Set<number>();
     if (state.currentStoneId === null && state.graph.stones.length > 0) {
@@ -468,11 +727,17 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
       const floatBob =
         currentCrossingId === 'cloud' || sv.baseY > 4
-          ? Math.sin(elapsedRenderTime * 2.2 + sv.node.id * 0.9) * 0.07
+          ? Math.sin(elapsedRenderTime * 2.2 + sv.node.id * 0.9) * 0.08
           : 0;
 
       sv.group.position.y = sv.baseY + sv.dipOffset + sinkY + floatBob;
       sv.group.rotation.z = rotZ;
+
+      if (sv.foamRing) {
+        const pulse = 1 + Math.sin(elapsedRenderTime * 2.6 + sv.node.id) * 0.06;
+        sv.foamRing.scale.set(pulse, pulse, 1);
+        sv.foamRing.material.opacity = 0.36 + Math.sin(elapsedRenderTime * 2.6 + sv.node.id) * 0.12;
+      }
 
       const label = getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
@@ -492,25 +757,27 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Animate water waves
+    // Keep water plane & sky dome centered around player
     if (waterMesh.visible) {
-      const pos = waterGeo.attributes.position.array as Float32Array;
-      const speed = currentCrossingId === 'spillway' ? 3.2 : 1.7;
-      for (let i = 0; i < pos.length; i += 3) {
-        const x = waterBasePos[i];
-        const z = waterBasePos[i + 2];
-        pos[i + 1] = Math.sin(z * 0.45 - elapsedRenderTime * speed + x * 0.2) * 0.08;
-      }
-      waterGeo.attributes.position.needsUpdate = true;
       waterMesh.position.z = state.playerZ + 40;
     }
 
-    // Drift clouds gently
     if (cloudGroup.visible) {
       cloudGroup.position.z = Math.floor(state.playerZ / 16) * 16;
       for (let i = 0; i < cloudGroup.children.length; i++) {
         cloudGroup.children[i].position.x += Math.sin(elapsedRenderTime * 0.4 + i) * dt * 0.12;
       }
+    }
+
+    // Drift ambient sakura petals / sunlight motes lazily across the river
+    for (const p of petals) {
+      const t = elapsedRenderTime * p.speed + p.phase;
+      p.mesh.position.set(
+        p.baseX + Math.sin(t) * 1.4,
+        state.playerY + p.baseY + Math.cos(t * 0.8) * 0.45,
+        state.playerZ + p.zOffset
+      );
+      p.mesh.rotation.set(t * 1.4, t * 0.9, t * 0.6);
     }
 
     // Update runner
@@ -550,7 +817,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Smooth 3/4 camera leading 2.2m ahead of runner (adapts for portrait mobile above thumb pads)
+    // Smooth 3/4 camera leading ahead of runner (adapts for portrait mobile above thumb pads)
     const isPortrait = camera.aspect < 1;
     const leadZ = state.playerZ + (isPortrait ? 1.8 : 2.2);
     const targetCamX = state.playerX * 0.45 + (isPortrait ? 1.4 : 2.2);
@@ -569,12 +836,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     camera.position.set(camX + sx, camY + sy, camZ);
     camera.lookAt(state.playerX * 0.35, state.playerY + (isPortrait ? -0.4 : 0.3), leadZ + 1.4);
+    skyDome.position.copy(camera.position);
 
     // Follow player with shadow light
     sun.position.set(state.playerX + 10, state.playerY + 18, state.playerZ + 6);
     sun.target.position.set(state.playerX, state.playerY, state.playerZ + 4);
 
-    renderer.render(scene, camera);
+    composer.render();
   };
 
   const resize = (): void => {
@@ -584,6 +852,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     camera.fov = camera.aspect < 1 ? 44 : 34;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    composer.setSize(w, h);
+    bloomPass.resolution.set(w, h);
   };
 
   resize();
@@ -594,6 +864,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     resize,
     dispose: () => {
       disposeGlyphTextures();
+      stoneTex.map.dispose();
+      stoneTex.bumpMap.dispose();
+      composer.dispose();
       renderer.dispose();
     },
   };
