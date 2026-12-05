@@ -29,3 +29,18 @@ declare module 'three/addons/postprocessing/OutputPass.js' {
     constructor();
   }
 }
+
+declare module 'three/addons/loaders/GLTFLoader.js' {
+  import type * as THREE from 'three';
+  export interface GLTFResult {
+    scene: THREE.Group;
+  }
+  export class GLTFLoader {
+    load(
+      url: string,
+      onLoad: (gltf: GLTFResult) => void,
+      onProgress?: (event: ProgressEvent) => void,
+      onError?: (err: unknown) => void
+    ): void;
+  }
+}

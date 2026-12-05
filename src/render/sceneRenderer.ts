@@ -135,10 +135,103 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   composer.addPass(bloomPass);
   composer.addPass(outputPass);
 
-  // Atmospheric Sky Dome
+  // Atmospheric Sky Dome (instant fallback until equirectangular painterly skyboxes load)
   const skyMat = createSkyDomeMaterial();
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 16), skyMat);
   scene.add(skyDome);
+
+  // Real Painterly Equirectangular Skyboxes + PMREM Image-Based Lighting (IBL)
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const texLoader = new THREE.TextureLoader();
+
+  let daySkyTex: THREE.Texture | null = null;
+  let dayEnvTex: THREE.Texture | null = null;
+  let cloudSkyTex: THREE.Texture | null = null;
+  let cloudEnvTex: THREE.Texture | null = null;
+
+  const refreshSkyEnvironment = (): void => {
+    const useCloud = currentCrossingId === 'cloud';
+    const sky = useCloud ? cloudSkyTex : daySkyTex;
+    const env = useCloud ? cloudEnvTex : dayEnvTex;
+    if (sky && env) {
+      scene.background = sky;
+      scene.environment = env;
+      scene.environmentIntensity = useCloud ? 0.85 : 0.72;
+      skyDome.visible = false;
+    } else {
+      scene.background = null;
+      skyDome.visible = true;
+    }
+  };
+
+  const loadSkybox = (url: string, target: 'day' | 'cloud'): void => {
+    texLoader.load(
+      url,
+      (tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const envRT = pmrem.fromEquirectangular(tex);
+        if (target === 'day') {
+          daySkyTex = tex;
+          dayEnvTex = envRT.texture;
+        } else {
+          cloudSkyTex = tex;
+          cloudEnvTex = envRT.texture;
+        }
+        refreshSkyEnvironment();
+      },
+      undefined,
+      () => {
+        // Fallback smoothly to procedural GLSL sky dome
+      }
+    );
+  };
+  loadSkybox('/art/skybox-day.jpg', 'day');
+  loadSkybox('/art/skybox-cloud.jpg', 'cloud');
+
+  // Volumetric-feel sunlit god-ray shafts drifting gently across the crossing
+  const godRaysGroup = new THREE.Group();
+  const godRayMat = new THREE.MeshBasicMaterial({
+    color: 0xfff4d2,
+    transparent: true,
+    opacity: 0.09,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const godRayGeo = new THREE.PlaneGeometry(2.6, 22);
+  for (let i = 0; i < 6; i++) {
+    const ray = new THREE.Mesh(godRayGeo, godRayMat);
+    ray.position.set(-4 + i * 2.1, 8.5, i * 6.5 + 4);
+    ray.rotation.z = -0.34;
+    ray.rotation.y = 0.25;
+    godRaysGroup.add(ray);
+  }
+  scene.add(godRaysGroup);
+
+  // Swaying instanced riverside reeds (160 blades, single draw call)
+  const reedCount = 160;
+  const reedGeo = new THREE.ConeGeometry(0.055, 0.95, 4);
+  reedGeo.translate(0, 0.475, 0);
+  const reedMat = new THREE.MeshStandardMaterial({ color: 0x4e8c4a, roughness: 0.85, flatShading: true });
+  const reedInst = new THREE.InstancedMesh(reedGeo, reedMat, reedCount);
+  const reedBaseData: Array<{ x: number; z: number; scale: number; phase: number }> = [];
+  const reedDummy = new THREE.Object3D();
+  for (let i = 0; i < reedCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (4.7 + ((i * 1.73) % 1.4));
+    const z = (i / reedCount) * 76 - 2;
+    const scale = 0.65 + ((i * 0.37) % 0.75);
+    const phase = i * 0.7;
+    reedBaseData.push({ x, z, scale, phase });
+    reedDummy.position.set(x, -0.1, z);
+    reedDummy.scale.setScalar(scale);
+    reedDummy.updateMatrix();
+    reedInst.setMatrixAt(i, reedDummy.matrix);
+  }
+  reedInst.instanceMatrix.needsUpdate = true;
+  scene.add(reedInst);
 
   // Lights
   const hemi = new THREE.HemisphereLight(0xdff5ff, 0x264844, 0.95);
@@ -593,7 +686,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     sun.intensity = pal.sunIntensity;
     petalMat.color.setHex(pal.petalColor);
     waterMesh.visible = crossingId !== 'cloud';
+    reedInst.visible = crossingId !== 'cloud';
     cloudGroup.visible = crossingId === 'cloud';
+    refreshSkyEnvironment();
   };
 
   const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId): void => {
@@ -780,6 +875,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       p.mesh.rotation.set(t * 1.4, t * 0.9, t * 0.6);
     }
 
+    // Gently sway riverside reeds and drift sunlit god-rays
+    if (reedInst.visible) {
+      for (let i = 0; i < reedCount; i++) {
+        const rd = reedBaseData[i];
+        reedDummy.position.set(rd.x, -0.1, rd.z);
+        reedDummy.rotation.set(
+          Math.sin(elapsedRenderTime * 2.1 + rd.phase) * 0.14,
+          rd.phase,
+          Math.cos(elapsedRenderTime * 1.7 + rd.phase) * 0.12
+        );
+        reedDummy.scale.setScalar(rd.scale);
+        reedDummy.updateMatrix();
+        reedInst.setMatrixAt(i, reedDummy.matrix);
+      }
+      reedInst.instanceMatrix.needsUpdate = true;
+    }
+
+    godRaysGroup.position.set(0, state.playerY, state.playerZ * 0.85);
+    godRayMat.opacity = 0.065 + Math.sin(elapsedRenderTime * 0.8) * 0.025;
+
     // Update runner
     runner.update(state, stonesById, dt);
 
@@ -866,6 +981,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       disposeGlyphTextures();
       stoneTex.map.dispose();
       stoneTex.bumpMap.dispose();
+      pmrem.dispose();
+      daySkyTex?.dispose();
+      dayEnvTex?.dispose();
+      cloudSkyTex?.dispose();
+      cloudEnvTex?.dispose();
       composer.dispose();
       renderer.dispose();
     },

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GameState, StoneNode } from '../sim/types';
 
 export interface RunnerRig {
   root: THREE.Group;
+  loadCustomGlb(url: string): void;
   update(state: Readonly<GameState>, stonesById: Map<number, StoneNode>, dt: number): void;
 }
 
@@ -207,5 +209,32 @@ export function createRunnerMesh(): RunnerRig {
     }
   };
 
-  return { root, update };
+  const loadCustomGlb = (url: string): void => {
+    const loader = new GLTFLoader();
+    loader.load(
+      url,
+      (gltf) => {
+        const model = gltf.scene;
+        const box = new THREE.Box3().setFromObject(model);
+        const h = Math.max(0.01, box.max.y - box.min.y);
+        const scale = 1.55 / h;
+        model.scale.setScalar(scale);
+        model.position.y = -box.min.y * scale;
+        model.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        bodyPivot.clear();
+        bodyPivot.add(model);
+      },
+      undefined,
+      () => {
+        // Optional drop-in GLB not present; keep procedural runner cleanly
+      }
+    );
+  };
+
+  return { root, loadCustomGlb, update };
 }
