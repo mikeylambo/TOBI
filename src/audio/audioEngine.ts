@@ -1,0 +1,194 @@
+import type { GameState, SimEvent } from '../sim/types';
+
+export interface AudioEngine {
+  unlock(): void;
+  handleEvents(events: SimEvent[], state: Readonly<GameState>): void;
+  setVolumes(master: number, sfx: number, music: number): void;
+  setSuspended(suspended: boolean): void;
+}
+
+const PENTATONIC_HZ = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
+
+export function createAudioEngine(): AudioEngine {
+  let ctx: AudioContext | null = null;
+  let masterGain: GainNode | null = null;
+  let sfxGain: GainNode | null = null;
+  let musicGain: GainNode | null = null;
+  let ambientStarted = false;
+
+  let masterVol = 0.85;
+  let sfxVol = 0.9;
+  let musicVol = 0.6;
+  let noteStep = 0;
+
+  const ensureContext = (): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    if (!ctx) {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      ctx = new Ctor();
+      masterGain = ctx.createGain();
+      sfxGain = ctx.createGain();
+      musicGain = ctx.createGain();
+      masterGain.gain.value = masterVol;
+      sfxGain.gain.value = sfxVol;
+      musicGain.gain.value = musicVol * 0.25;
+      sfxGain.connect(masterGain);
+      musicGain.connect(masterGain);
+      masterGain.connect(ctx.destination);
+    }
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    if (!ambientStarted && ctx && musicGain) {
+      ambientStarted = true;
+      startAmbientBed(ctx, musicGain);
+    }
+    return ctx;
+  };
+
+  const startAmbientBed = (ac: AudioContext, dest: GainNode): void => {
+    // Gentle filtered river/wind noise bed
+    const len = ac.sampleRate * 2;
+    const buffer = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.18;
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ac.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 420;
+    filter.Q.value = 0.9;
+
+    src.connect(filter);
+    filter.connect(dest);
+    src.start();
+  };
+
+  const duckAmbient = (ac: AudioContext): void => {
+    if (!musicGain) return;
+    const now = ac.currentTime;
+    const target = musicVol * 0.25;
+    musicGain.gain.cancelScheduledValues(now);
+    musicGain.gain.setValueAtTime(target * 0.56, now); // ~5 dB duck
+    musicGain.gain.exponentialRampToValueAtTime(Math.max(0.001, target), now + 0.4);
+  };
+
+  const playTone = (
+    ac: AudioContext,
+    freq: number,
+    duration: number,
+    type: OscillatorType,
+    gainPeak: number,
+    freqEnd?: number
+  ): void => {
+    if (!sfxGain) return;
+    const now = ac.currentTime;
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (freqEnd !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+    }
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gainPeak, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(g);
+    g.connect(sfxGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  };
+
+  const playNoiseBurst = (ac: AudioContext, duration: number, freq: number, gainPeak: number): void => {
+    if (!sfxGain) return;
+    const len = Math.max(1, Math.floor(ac.sampleRate * duration));
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const filter = ac.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    const g = ac.createGain();
+    g.gain.value = gainPeak;
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(sfxGain);
+    src.start();
+  };
+
+  const handleEvents = (events: SimEvent[], _state: Readonly<GameState>): void => {
+    if (events.length === 0 || !ctx) return;
+    for (const ev of events) {
+      if (ev.type === 'LAND') {
+        const pitch = PENTATONIC_HZ[(noteStep + ev.flowMultiplier) % PENTATONIC_HZ.length];
+        noteStep += 1;
+        if (ev.isShortcut) {
+          playTone(ctx, pitch * 1.5, 0.22, 'triangle', 0.32);
+          playTone(ctx, pitch * 2.0, 0.26, 'sine', 0.22);
+        } else if (ev.stoneType === 'sinker') {
+          playTone(ctx, 130, 0.16, 'triangle', 0.34, 75);
+          playNoiseBurst(ctx, 0.12, 520, 0.14);
+        } else if (ev.stoneType === 'mossy') {
+          playNoiseBurst(ctx, 0.09, 900, 0.22);
+          playTone(ctx, pitch * 0.85, 0.12, 'sine', 0.18);
+        } else {
+          playTone(ctx, 210, 0.06, 'triangle', 0.25, 110);
+          playTone(ctx, pitch, 0.18, 'sine', 0.22);
+        }
+      } else if (ev.type === 'WOBBLE_START') {
+        playTone(ctx, 340, 0.16, 'sawtooth', 0.2, 160);
+        playTone(ctx, 190, 0.08, 'square', 0.12);
+      } else if (ev.type === 'COMPOSED_SAVE') {
+        playNoiseBurst(ctx, 0.05, 1800, 0.24);
+        playTone(ctx, 392, 0.22, 'triangle', 0.26);
+        playTone(ctx, 523.25, 0.26, 'sine', 0.22);
+      } else if (ev.type === 'SPLASH') {
+        duckAmbient(ctx);
+        if (ev.isSky) {
+          playTone(ctx, 680, 0.38, 'sine', 0.24, 140);
+          playNoiseBurst(ctx, 0.28, 700, 0.22);
+        } else {
+          playNoiseBurst(ctx, 0.42, 650, 0.42);
+          playTone(ctx, 180, 0.28, 'sine', 0.28, 55);
+        }
+        noteStep = 0;
+      } else if (ev.type === 'CROSSING_CLEAR') {
+        duckAmbient(ctx);
+        playTone(ctx, 523.25, 0.65, 'sine', 0.28);
+        playTone(ctx, 659.25, 0.75, 'triangle', 0.22);
+        playTone(ctx, 783.99, 0.85, 'sine', 0.2);
+      }
+    }
+  };
+
+  return {
+    unlock: () => {
+      ensureContext();
+    },
+    handleEvents,
+    setVolumes: (master, sfx, music) => {
+      masterVol = master;
+      sfxVol = sfx;
+      musicVol = music;
+      if (masterGain) masterGain.gain.value = masterVol;
+      if (sfxGain) sfxGain.gain.value = sfxVol;
+      if (musicGain) musicGain.gain.value = musicVol * 0.25;
+    },
+    setSuspended: (suspended) => {
+      if (!ctx) return;
+      if (suspended && ctx.state === 'running') void ctx.suspend();
+      if (!suspended && ctx.state === 'suspended') void ctx.resume();
+    },
+  };
+}
