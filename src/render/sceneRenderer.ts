@@ -173,6 +173,34 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     startLip.receiveShadow = true;
     banksGroup.add(startLip);
 
+    // Decorative riverside embankments, boulders, and reeds along both sides for lush parkour-park depth
+    if (crossingId !== 'cloud') {
+      const bankLen = crossingId === 'endless' ? 160 : graph.finishZ + 12;
+      for (const side of [-1, 1]) {
+        const slope = new THREE.Mesh(new THREE.BoxGeometry(8, 2.4, bankLen), grassMat);
+        slope.position.set(side * 9.5, startY + 0.35, bankLen * 0.45 - 4);
+        slope.rotation.z = side * 0.22;
+        slope.receiveShadow = true;
+        banksGroup.add(slope);
+
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.5, bankLen), concreteMat);
+        curb.position.set(side * 5.4, startY - 0.15, bankLen * 0.45 - 4);
+        curb.receiveShadow = true;
+        banksGroup.add(curb);
+
+        // Stylized low-poly trees / bushes along embankments
+        for (let z = 2; z < Math.min(bankLen - 6, 72); z += 6.5) {
+          const bush = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.75 + ((z * 3) % 3) * 0.22, 0),
+            mossTuftMat
+          );
+          bush.position.set(side * (6.6 + (z % 2) * 0.8), startY + 0.9, z);
+          bush.castShadow = true;
+          banksGroup.add(bush);
+        }
+      }
+    }
+
     // Finish bank + iconic stairs (for discrete crossings)
     if (crossingId !== 'endless') {
       const fz = graph.finishZ;
@@ -266,17 +294,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Top glyph decal
-    const glyphGeo = new THREE.PlaneGeometry(node.radius * 1.45, node.radius * 1.45);
+    // Top glyph decal — rotated +PI around Y so glyphs face right-side-up toward the camera (-Z looking +Z)
+    const glyphGeo = new THREE.PlaneGeometry(node.radius * 1.48, node.radius * 1.48);
     glyphGeo.rotateX(-Math.PI / 2);
+    glyphGeo.rotateY(Math.PI);
     const glyphMat = new THREE.MeshBasicMaterial({
       map: getGlyphTexture('?', 'neutral'),
       transparent: true,
       depthWrite: false,
     });
     const glyphMesh = new THREE.Mesh(glyphGeo, glyphMat);
-    glyphMesh.position.y = 0.025;
+    glyphMesh.position.y = 0.032;
     group.add(glyphMesh);
+
+    // Subtle dark wet-waterline collar at base of each stone for diorama depth
+    const wetCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(node.radius * 1.03, node.radius * 1.08, 0.14, segments),
+      new THREE.MeshStandardMaterial({ color: 0x3b494e, roughness: 0.4, flatShading: true })
+    );
+    wetCollar.position.y = -height + 0.05;
+    group.add(wetCollar);
 
     stonesGroup.add(group);
     return {

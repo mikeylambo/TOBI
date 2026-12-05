@@ -217,7 +217,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       }
     }
   } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
-    screenController.setScreen('hub');
+    screenController.closeSettings();
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 

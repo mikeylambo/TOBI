@@ -17,50 +17,62 @@ export function getGlyphTexture(label: string, accent: GlyphAccent): THREE.Canva
 
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
-
-    // Subtle stone-top medallion ring for readability & Stride/Shortcut tells
     const cx = size / 2;
     const cy = size / 2;
-    const r = size * 0.39;
+    const r = size * 0.41;
 
+    // Soft recessed stone shadow ring
+    ctx.beginPath();
+    ctx.arc(cx, cy + 4, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20, 26, 32, 0.14)';
+    ctx.fill();
+
+    // Crisp medallion fill & accent ring
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     if (accent === 'active') {
-      ctx.fillStyle = 'rgba(255, 250, 235, 0.96)';
-      ctx.strokeStyle = '#d97706';
-      ctx.lineWidth = 14;
+      ctx.fillStyle = '#fffdf7';
+      ctx.strokeStyle = '#e88b28';
+      ctx.lineWidth = 15;
     } else if (accent === 'shortcut') {
-      ctx.fillStyle = 'rgba(255, 247, 224, 0.94)';
+      ctx.fillStyle = '#fff7e6';
       ctx.strokeStyle = '#f2994a';
-      ctx.lineWidth = 12;
+      ctx.lineWidth = 13;
     } else if (accent === 'left') {
-      ctx.fillStyle = 'rgba(240, 249, 250, 0.92)';
-      ctx.strokeStyle = '#1e7f8c';
-      ctx.lineWidth = 12;
+      ctx.fillStyle = '#f0fbfc';
+      ctx.strokeStyle = '#157a8c';
+      ctx.lineWidth = 13;
     } else if (accent === 'right') {
-      ctx.fillStyle = 'rgba(253, 244, 238, 0.92)';
-      ctx.strokeStyle = '#d96b43';
-      ctx.lineWidth = 12;
+      ctx.fillStyle = '#fff5f0';
+      ctx.strokeStyle = '#d9633c';
+      ctx.lineWidth = 13;
     } else {
-      ctx.fillStyle = 'rgba(248, 244, 236, 0.88)';
-      ctx.strokeStyle = 'rgba(26, 29, 33, 0.25)';
+      ctx.fillStyle = 'rgba(250, 247, 240, 0.94)';
+      ctx.strokeStyle = 'rgba(26, 32, 40, 0.22)';
       ctx.lineWidth = 8;
     }
     ctx.fill();
     ctx.stroke();
 
-    // Deep ink-charcoal glyph (#1A1D21) for maximum speed-reading contrast
-    ctx.fillStyle = '#1A1D21';
+    // Inner subtle hairline ring for tactile engraved look
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 14, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(26, 32, 40, 0.08)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Bold, razor-sharp ink glyph
+    ctx.fillStyle = '#151920';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = label.length > 1 ? 86 : 118;
-    ctx.font = `800 ${fontSize}px "Inter", "Space Grotesk", system-ui, -apple-system, sans-serif`;
-    ctx.fillText(label, cx, cy + 4);
+    const fontSize = label.length > 1 ? 82 : 114;
+    ctx.font = `800 ${fontSize}px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText(label, cx, cy + 3);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;

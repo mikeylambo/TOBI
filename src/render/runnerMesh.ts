@@ -11,59 +11,87 @@ export function createRunnerMesh(): RunnerRig {
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const tunicMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.65 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.6 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf0c7a4, roughness: 0.7 });
-  const leftShoeMat = new THREE.MeshStandardMaterial({ color: 0x1e7f8c, roughness: 0.5 });
-  const rightShoeMat = new THREE.MeshStandardMaterial({ color: 0xd96b43, roughness: 0.5 });
+  const tunicMat = new THREE.MeshStandardMaterial({ color: 0x1e2636, roughness: 0.55, metalness: 0.05 });
+  const sashMat = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.5 });
+  const scarfMat = new THREE.MeshStandardMaterial({ color: 0xe86b42, roughness: 0.55 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2c9a6, roughness: 0.65 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.8 });
+  const leftShoeMat = new THREE.MeshStandardMaterial({ color: 0x158a99, roughness: 0.45 });
+  const rightShoeMat = new THREE.MeshStandardMaterial({ color: 0xe86b42, roughness: 0.45 });
 
-  // Torso
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 0.28), tunicMat);
+  // Grounded contact shadow blob directly under the runner (scales with height so jump arcs read instantly)
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x0b161c,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  });
+  const contactShadow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 18), shadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.03;
+  root.add(contactShadow);
+
+  // Tapered athletic torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.58, 8), tunicMat);
   torso.position.y = 0.88;
   torso.castShadow = true;
   bodyPivot.add(torso);
 
-  // Scarf / collar accent
-  const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.12, 0.32), accentMat);
-  scarf.position.y = 1.15;
-  scarf.castShadow = true;
-  bodyPivot.add(scarf);
+  // Belt / sash
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.1, 8), sashMat);
+  belt.position.y = 0.68;
+  bodyPivot.add(belt);
 
-  // Head
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+  // Flowing scarf collar + trailing tail
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 8, 14), scarfMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 1.16;
+  collar.castShadow = true;
+  bodyPivot.add(collar);
+
+  const scarfTail = new THREE.Group();
+  scarfTail.position.set(0, 1.15, -0.18);
+  const tailSeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.36), scarfMat);
+  tailSeg1.position.set(0, -0.04, -0.16);
+  tailSeg1.castShadow = true;
+  scarfTail.add(tailSeg1);
+  bodyPivot.add(scarfTail);
+
+  // Rounded stylized head + hair cap
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), skinMat);
   head.position.y = 1.38;
   head.castShadow = true;
   bodyPivot.add(head);
 
-  // Headband
-  const band = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.34), rightShoeMat);
-  band.position.y = 1.44;
-  bodyPivot.add(band);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+  hair.position.set(0, 1.4, -0.02);
+  hair.rotation.x = -0.18;
+  bodyPivot.add(hair);
 
   // Arms
   const makeArm = (x: number): THREE.Group => {
     const arm = new THREE.Group();
     arm.position.set(x, 1.12, 0);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.46, 0.14), tunicMat);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.34, 4, 8), tunicMat);
     mesh.position.y = -0.2;
     mesh.castShadow = true;
     arm.add(mesh);
     bodyPivot.add(arm);
     return arm;
   };
-  const leftArm = makeArm(-0.31);
-  const rightArm = makeArm(0.31);
+  const leftArm = makeArm(-0.3);
+  const rightArm = makeArm(0.3);
 
   // Legs + distinct L/R shoes
   const makeLeg = (x: number, shoeMat: THREE.Material): THREE.Group => {
     const leg = new THREE.Group();
     leg.position.set(x, 0.58, 0);
-    const limb = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.16), tunicMat);
+    const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.32, 4, 8), tunicMat);
     limb.position.y = -0.22;
     limb.castShadow = true;
     leg.add(limb);
 
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.13, 0.32), shoeMat);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.12, 0.32), shoeMat);
     shoe.position.set(0, -0.49, 0.06);
     shoe.castShadow = true;
     leg.add(shoe);
@@ -71,8 +99,8 @@ export function createRunnerMesh(): RunnerRig {
     bodyPivot.add(leg);
     return leg;
   };
-  const leftLeg = makeLeg(-0.14, leftShoeMat);
-  const rightLeg = makeLeg(0.14, rightShoeMat);
+  const leftLeg = makeLeg(-0.13, leftShoeMat);
+  const rightLeg = makeLeg(0.13, rightShoeMat);
 
   let animTime = 0;
 
@@ -84,6 +112,19 @@ export function createRunnerMesh(): RunnerRig {
     animTime += dt;
     root.position.set(state.playerX, state.playerY, state.playerZ);
 
+    // Contact shadow stays on ground/stone plane when airborne
+    const baseGroundY = state.crossingId === 'cloud' ? 10 : state.arcStartY;
+    const heightAbove = Math.max(0, state.playerY - baseGroundY);
+    if (state.playerState === 'Falling') {
+      contactShadow.visible = false;
+    } else {
+      contactShadow.visible = true;
+      contactShadow.position.y = -heightAbove + 0.04;
+      const sc = Math.max(0.45, 1 - heightAbove * 0.4);
+      contactShadow.scale.setScalar(sc);
+      shadowMat.opacity = Math.max(0.08, 0.32 - heightAbove * 0.18);
+    }
+
     // Reset transforms
     bodyPivot.position.set(0, 0, 0);
     bodyPivot.rotation.set(0, 0, 0);
@@ -92,20 +133,24 @@ export function createRunnerMesh(): RunnerRig {
     rightArm.rotation.set(0, 0, 0);
     leftLeg.rotation.set(0, 0, 0);
     rightLeg.rotation.set(0, 0, 0);
-    leftLeg.position.set(-0.14, 0.58, 0);
-    rightLeg.position.set(0.14, 0.58, 0);
+    scarfTail.rotation.set(
+      Math.sin(animTime * 5) * 0.12,
+      Math.sin(animTime * 3.5) * 0.22,
+      0
+    );
 
     if (state.playerState === 'BankIdle' || state.playerState === 'Grounded') {
       const breath = Math.sin(animTime * 3.4) * 0.025;
       bodyPivot.position.y = breath;
-      leftArm.rotation.z = 0.12 + breath;
-      rightArm.rotation.z = -0.12 - breath;
+      leftArm.rotation.z = 0.14 + breath;
+      rightArm.rotation.z = -0.14 - breath;
     } else if (state.playerState === 'Airborne') {
       const t = Math.min(1, state.arcProgress);
       const lean = 0.28 + (state.flowMultiplier - 1) * 0.07;
       bodyPivot.rotation.x = lean;
       const stretch = 1 + Math.sin(t * Math.PI) * 0.12;
       bodyPivot.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+      scarfTail.rotation.x = 0.45 + Math.sin(animTime * 18) * 0.15;
 
       if (state.oneLegHop) {
         if (state.lastFootSide === 'left') {
@@ -123,7 +168,6 @@ export function createRunnerMesh(): RunnerRig {
       leftArm.rotation.x = -0.5;
       rightArm.rotation.x = -0.5;
     } else if (state.playerState === 'Stretching') {
-      // Procedural 2-foot stretch pinning left/right feet toward back & front stones
       const back = state.backStoneId !== null ? stonesById.get(state.backStoneId) : null;
       const front = state.targetStoneId !== null ? stonesById.get(state.targetStoneId) : null;
       if (back && front) {
@@ -147,6 +191,7 @@ export function createRunnerMesh(): RunnerRig {
       rightArm.rotation.x = -animTime * 18;
       leftArm.rotation.z = 0.7;
       rightArm.rotation.z = -0.7;
+      scarfTail.rotation.y = Math.sin(animTime * 24) * 0.6;
     } else if (state.playerState === 'Falling') {
       bodyPivot.rotation.x = animTime * 11;
       bodyPivot.rotation.z = animTime * 7;

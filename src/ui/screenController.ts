@@ -29,6 +29,8 @@ export interface ScreenCallbacks {
 export interface ScreenController {
   getScreen(): ScreenName;
   setScreen(screen: ScreenName): void;
+  openSettingsFrom(origin: 'hub' | 'paused'): void;
+  closeSettings(): void;
   setSelection(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
   getSelection(): { mode: GameMode; crossingId: CrossingId; chaosKeys: boolean };
   cycleMode(delta: number): void;
@@ -53,12 +55,28 @@ const MODE_LABELS: Record<GameMode, { title: string; desc: string }> = {
 };
 
 const CROSSING_ORDER: CrossingId[] = ['ford', 'spillway', 'cloud', 'endless'];
+const BIOME_ACCENTS: Record<CrossingId, string> = {
+  ford: '#137a8c',
+  spillway: '#d97706',
+  cloud: '#e06238',
+  endless: '#6366f1',
+};
+
+const WORDMARK_EMBLEM_SVG = `
+  <svg width="48" height="48" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <ellipse cx="22" cy="46" rx="15" ry="9" fill="#F2EDE2" stroke="#137A8C" stroke-width="3.5"/>
+    <ellipse cx="42" cy="30" rx="13" ry="8" fill="#FFFDF8" stroke="#E06238" stroke-width="3.5"/>
+    <ellipse cx="28" cy="15" rx="10" ry="6" fill="#FFF7E6" stroke="#E59326" stroke-width="3"/>
+  </svg>
+`;
 
 export function createScreenController(
   root: HTMLElement,
   callbacks: ScreenCallbacks
 ): ScreenController {
   let screen: ScreenName = 'title';
+  let settingsOrigin: 'hub' | 'paused' = 'hub';
+  let splashShown = false;
   let selectedMode: GameMode = 'flow';
   let selectedCrossing: CrossingId = 'ford';
   let selectedChaos = false;
@@ -74,24 +92,59 @@ export function createScreenController(
     }
   };
 
+  const openSettingsFrom = (origin: 'hub' | 'paused'): void => {
+    settingsOrigin = origin;
+    setScreen('settings');
+  };
+
+  const closeSettings = (): void => {
+    setScreen(settingsOrigin);
+  };
+
   const renderStaticScreen = (save: SaveData, state: Readonly<GameState>): void => {
     if (screen === 'title') {
+      const splashHtml = !splashShown
+        ? `
+          <div class="tobi-splash" aria-hidden="true">
+            <div class="tobi-wordmark-wrap">
+              ${WORDMARK_EMBLEM_SVG}
+              <div class="tobi-wordmark-text">${GAME_TITLE}</div>
+            </div>
+            <div class="tobi-splash-sub">飛び石 · STEPPING STONES</div>
+          </div>
+        `
+        : '';
+      splashShown = true;
+
       root.innerHTML = `
-        <div class="tobi-overlay" data-screen="title">
-          <div class="tobi-card">
-            <h1 class="tobi-title">${GAME_TITLE}</h1>
-            <p class="tobi-tagline">READ AHEAD · STAY COMPOSED · KEEP DRY</p>
-            <p style="margin:0 0 22px;color:#4a5159;font-size:15px;">
-              Three tactile stepping-stone modes across sunlit rivers and floating sky-stones.<br/>
-              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>), Gamepad &amp; Mobile Touch supported.
+        ${splashHtml}
+        <div class="tobi-title-screen" data-screen="title">
+          <div class="tobi-hero-header">
+            <div class="tobi-wordmark-wrap">
+              ${WORDMARK_EMBLEM_SVG}
+              <h1 class="tobi-wordmark-text">${GAME_TITLE}</h1>
+            </div>
+            <div class="tobi-jp-tag">飛び石 · READ AHEAD · STAY COMPOSED · KEEP DRY</div>
+          </div>
+          <div class="tobi-hero-dock">
+            <p class="tobi-hero-caption">
+              Three tactile stepping-stone modes across sunlit rivers &amp; floating sky-stones.<br/>
+              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) · Gamepad · Mobile Touch
             </p>
-            <button class="tobi-btn" id="btn-enter">ENTER CROSSINGS</button>
+            <div class="tobi-row" style="margin:4px 0 0;">
+              <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
+              <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
+            </div>
           </div>
         </div>
       `;
       root.querySelector('#btn-enter')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         setScreen('hub');
+      });
+      root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        openSettingsFrom('hub');
       });
       return;
     }
@@ -113,12 +166,12 @@ export function createScreenController(
         const badge = rec?.dryshod
           ? `<span class="tobi-badge">DRYSHOD</span>`
           : rec
-            ? `<span class="tobi-badge" style="background:#1e7f8c">${rec.bestTimeSec.toFixed(1)}s</span>`
+            ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
             : endRec && endRec.stones > 0
-              ? `<span class="tobi-badge" style="background:#1e7f8c">${endRec.stones} stones</span>`
+              ? `<span class="tobi-badge" style="background:#137a8c">${endRec.stones} stones</span>`
               : '';
         return `
-          <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" data-crossing="${cid}">
+          <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
             <div class="tobi-crossing-sub">${cfg.subtitle}</div>
           </div>
@@ -129,20 +182,23 @@ export function createScreenController(
         ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
              Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
            </button>`
-        : `<div style="font-size:12px;color:#5a6068;margin-bottom:10px;">
+        : `<div style="font-size:12px;color:#525d68;margin-bottom:10px;">
              Clear 2 crossings or reach 30 Endless stones to unlock <strong>Chaos Keys (26-Key)</strong>
            </div>`;
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
           <div class="tobi-card">
-            <h2 style="margin:0 0 4px;font-size:28px;font-weight:900;letter-spacing:0.1em;">${GAME_TITLE}</h2>
-            <div style="font-size:13px;color:#5a6068;margin-bottom:12px;">${MODE_LABELS[selectedMode].desc}</div>
+            <div class="tobi-card-brand">
+              ${WORDMARK_EMBLEM_SVG}
+              <h2 class="tobi-card-title">${GAME_TITLE}</h2>
+            </div>
+            <div style="font-size:13px;color:#525d68;margin-bottom:10px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
             <div class="tobi-grid">${crossingCards}</div>
             ${chaosBtn}
             <div class="tobi-row" style="margin-top:14px;">
-              <button class="tobi-btn" id="btn-start">START CROSSING</button>
+              <button class="tobi-btn primary-glow" id="btn-start">START CROSSING</button>
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
@@ -174,7 +230,7 @@ export function createScreenController(
       });
       root.querySelector('#btn-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
-        setScreen('settings');
+        openSettingsFrom('hub');
       });
       return;
     }
@@ -182,12 +238,15 @@ export function createScreenController(
     if (screen === 'paused') {
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="paused">
-          <div class="tobi-card" style="max-width:420px;">
-            <h2 style="margin:0 0 10px;font-weight:900;">PAUSED</h2>
-            ${disconnectBanner ? `<p style="color:#d96b43;font-weight:700;font-size:13px;">Controller disconnected — reconnect or continue on keyboard.</p>` : ''}
+          <div class="tobi-card" style="max-width:440px;">
+            <h2 class="tobi-card-title" style="margin-bottom:10px;">PAUSED</h2>
+            ${disconnectBanner ? `<p style="color:#e06238;font-weight:700;font-size:13px;">Controller disconnected — reconnect or continue on keyboard.</p>` : ''}
             <div class="tobi-row">
-              <button class="tobi-btn" id="btn-resume">RESUME</button>
+              <button class="tobi-btn primary-glow" id="btn-resume">RESUME</button>
               <button class="tobi-btn secondary" id="btn-retry">RETRY</button>
+            </div>
+            <div class="tobi-row" style="margin-top:6px;">
+              <button class="tobi-btn secondary" id="btn-pause-settings">SETTINGS</button>
               <button class="tobi-btn secondary" id="btn-hub">HUB</button>
             </div>
           </div>
@@ -200,6 +259,9 @@ export function createScreenController(
       root.querySelector('#btn-retry')?.addEventListener('click', () => {
         disconnectBanner = false;
         callbacks.onRetry();
+      });
+      root.querySelector('#btn-pause-settings')?.addEventListener('click', () => {
+        openSettingsFrom('paused');
       });
       root.querySelector('#btn-hub')?.addEventListener('click', () => {
         disconnectBanner = false;
@@ -304,7 +366,7 @@ export function createScreenController(
         });
         lastRenderedKey = '';
       });
-      root.querySelector('#btn-back-hub')?.addEventListener('click', () => setScreen('hub'));
+      root.querySelector('#btn-back-hub')?.addEventListener('click', () => closeSettings());
     }
   };
 
@@ -504,6 +566,8 @@ export function createScreenController(
   return {
     getScreen: () => screen,
     setScreen,
+    openSettingsFrom,
+    closeSettings,
     setSelection: (mode, crossingId, chaosKeys) => {
       selectedMode = mode;
       selectedCrossing = crossingId;
