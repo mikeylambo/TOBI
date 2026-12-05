@@ -19,7 +19,6 @@
     "certify:release": "npm run verify && slu-certify release"
   },
   "dependencies": {
-    "@slu/web-shell": "file:../web-game-shell",
     "three": "^0.180.0"
   },
   "devDependencies": {

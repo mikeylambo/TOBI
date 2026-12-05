@@ -1,6 +1,5 @@
 import './ui/styles.css';
 import { bootProceduralVisualManifest } from './art/procedural/visualManifest';
-import { createArcadeAssembly } from '@slu/web-shell';
 import { createAudioEngine } from './audio/audioEngine';
 import { triggerHaptics } from './audio/haptics';
 import { createInputManager } from './input/inputManager';
@@ -13,7 +12,6 @@ import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent
 import { createScreenController, type ScreenName } from './ui/screenController';
 
 bootProceduralVisualManifest();
-void createArcadeAssembly; // Preserves SLU Web Shell assembly import link
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui') as HTMLElement;
