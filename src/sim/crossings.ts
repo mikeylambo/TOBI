@@ -218,9 +218,9 @@ export function generateCrossingGraph(
     });
   }
 
-  // Add Split-Pair shortcut branches as parallel DAG nodes (skipping 1-2 intermediate stones)
+  // Add Split-Pair shortcut branches as parallel DAG nodes (skipping 1 intermediate stone)
+  // Uses per-index deterministic IDs (1_000_000 + i) & per-index RNG so extendEndlessGraph never mutates prior stones
   const allStones: StoneNode[] = [...mainStones];
-  let nextShortcutId = mainCount;
   let lastSplitIndex = -4;
 
   for (let i = 2; i < mainCount - 3; i++) {
@@ -237,20 +237,22 @@ export function generateCrossingGraph(
             splitChance: cfg.splitChance,
           };
 
-    if (geoRng.next() < pacing.splitChance) {
+    const splitRng = createRng((seed ^ Math.imul(i + 1, 0x85ebca6b)) >>> 0);
+    if (splitRng.next() < pacing.splitChance) {
       const parent = mainStones[i];
-      const rejoinIdx = Math.min(mainCount - 1, i + 3);
+      const rejoinIdx = Math.min(mainCount - 1, i + 2);
       const rejoin = mainStones[rejoinIdx];
       const safeNext = mainStones[i + 1];
 
       const shortcutSideSign = safeNext.x <= 0 ? 1 : -1;
-      const sx = Number((shortcutSideSign * (0.85 + geoRng.next() * 0.45)).toFixed(3));
-      const sz = Number((parent.z + 3.45).toFixed(3));
-      const sy = Number((Math.max(parent.y, rejoin.y) + 0.25).toFixed(3));
+      const sx = Number((shortcutSideSign * (0.75 + splitRng.next() * 0.35)).toFixed(3));
+      // Place shortcut >2.6m from parent (Leap Gap) and <=2.4m from rejoin (clean step)
+      const sz = Number((parent.z + 2.85).toFixed(3));
+      const sy = Number((Math.max(parent.y, rejoin.y) + 0.22).toFixed(3));
 
       const shortcutNode: StoneNode = {
-        id: nextShortcutId++,
-        index: i + 2,
+        id: 1_000_000 + i,
+        index: i + 1,
         x: sx,
         y: sy,
         z: sz,
@@ -289,7 +291,6 @@ export function assignGlyphs(
   mode: GameMode,
   chaosKeys: boolean
 ): void {
-  const rng = createRng((seed ^ 0x9e3779b9) >>> 0);
   const leftPool: readonly LogicalSlot[] = chaosKeys ? LEFT_CHAOS_SLOTS : LEFT_STANDARD_SLOTS;
   const rightPool: readonly LogicalSlot[] = chaosKeys ? RIGHT_CHAOS_SLOTS : RIGHT_STANDARD_SLOTS;
   const allPool: readonly LogicalSlot[] = chaosKeys ? ALL_CHAOS_SLOTS : ALL_STANDARD_SLOTS;
@@ -298,9 +299,14 @@ export function assignGlyphs(
   const mainStones = stones.filter((s) => !s.isShortcut).sort((a, b) => a.id - b.id);
   const shortcutStones = stones.filter((s) => s.isShortcut);
 
-  const pickDifferent = (pool: readonly LogicalSlot[], forbidden: Set<LogicalSlot>): LogicalSlot => {
+  const pickDifferent = (
+    stoneId: number,
+    pool: readonly LogicalSlot[],
+    forbidden: Set<LogicalSlot>
+  ): LogicalSlot => {
+    const stoneRng = createRng((seed ^ Math.imul(stoneId + 17, 0x9e3779b9)) >>> 0);
     const candidates = pool.filter((slot) => !forbidden.has(slot));
-    return rng.pick(candidates.length > 0 ? candidates : pool);
+    return stoneRng.pick(candidates.length > 0 ? candidates : pool);
   };
 
   // Assign main-line stones
@@ -315,15 +321,15 @@ export function assignGlyphs(
       const targetSide: HandSide = i % 2 === 0 ? 'left' : 'right';
       const pool = targetSide === 'left' ? leftPool : rightPool;
       if (i > 0) forbidden.add(mainStones[i - 1].slot);
-      stone.slot = pickDifferent(pool, forbidden);
+      stone.slot = pickDifferent(stone.id, pool, forbidden);
     } else if (mode === 'stride') {
       const pool = stone.side === 'left' ? leftPool : rightPool;
       if (i > 0 && mainStones[i - 1].side === stone.side) {
         forbidden.add(mainStones[i - 1].slot);
       }
-      stone.slot = pickDifferent(pool, forbidden);
+      stone.slot = pickDifferent(stone.id, pool, forbidden);
     } else {
-      stone.slot = pickDifferent(allPool, forbidden);
+      stone.slot = pickDifferent(stone.id, allPool, forbidden);
     }
   }
 
@@ -349,12 +355,12 @@ export function assignGlyphs(
         desiredSide = getSlotSide(rejoin.slot) === 'left' ? 'right' : 'left';
       }
       const pool = desiredSide === 'left' ? leftPool : rightPool;
-      shortcut.slot = pickDifferent(pool, siblingSlots);
+      shortcut.slot = pickDifferent(shortcut.id, pool, siblingSlots);
     } else if (mode === 'stride') {
       const pool = shortcut.side === 'left' ? leftPool : rightPool;
-      shortcut.slot = pickDifferent(pool, siblingSlots);
+      shortcut.slot = pickDifferent(shortcut.id, pool, siblingSlots);
     } else {
-      shortcut.slot = pickDifferent(allPool, siblingSlots);
+      shortcut.slot = pickDifferent(shortcut.id, allPool, siblingSlots);
     }
   }
 }

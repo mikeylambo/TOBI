@@ -19,6 +19,10 @@ export interface ScreenController {
   getScreen(): ScreenName;
   setScreen(screen: ScreenName): void;
   setSelection(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
+  getSelection(): { mode: GameMode; crossingId: CrossingId; chaosKeys: boolean };
+  cycleMode(delta: number): void;
+  cycleCrossing(delta: number): void;
+  clearDisconnectBanner(): void;
   update(
     state: Readonly<GameState>,
     events: SimEvent[],
@@ -229,6 +233,18 @@ export function createScreenController(
           <div class="tobi-card" style="max-width:480px;text-align:left;">
             <h2 style="margin:0 0 14px;text-align:center;font-weight:900;">SETTINGS</h2>
             <div class="tobi-setting-row">
+              <span>Master Volume</span>
+              <input type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" id="set-master-vol" />
+            </div>
+            <div class="tobi-setting-row">
+              <span>SFX Volume</span>
+              <input type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" id="set-sfx-vol" />
+            </div>
+            <div class="tobi-setting-row">
+              <span>Ambient Music Volume</span>
+              <input type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" id="set-music-vol" />
+            </div>
+            <div class="tobi-setting-row">
               <span>Reduced Motion</span>
               <button class="tobi-btn secondary" id="set-motion">${s.reducedMotion ? 'ON' : 'OFF'}</button>
             </div>
@@ -250,6 +266,15 @@ export function createScreenController(
           </div>
         </div>
       `;
+      root.querySelector<HTMLInputElement>('#set-master-vol')?.addEventListener('input', (e) => {
+        callbacks.onUpdateSettings({ masterVolume: Number((e.target as HTMLInputElement).value) });
+      });
+      root.querySelector<HTMLInputElement>('#set-sfx-vol')?.addEventListener('input', (e) => {
+        callbacks.onUpdateSettings({ sfxVolume: Number((e.target as HTMLInputElement).value) });
+      });
+      root.querySelector<HTMLInputElement>('#set-music-vol')?.addEventListener('input', (e) => {
+        callbacks.onUpdateSettings({ musicVolume: Number((e.target as HTMLInputElement).value) });
+      });
       root.querySelector('#set-motion')?.addEventListener('click', () => {
         callbacks.onUpdateSettings({ reducedMotion: !s.reducedMotion });
         lastRenderedKey = '';
@@ -341,28 +366,71 @@ export function createScreenController(
     }
 
     const deviceLabel = state.chaosKeys ? 'CHAOS KB' : activeDevice === 'gamepad' ? 'GAMEPAD' : 'KB';
-    const debugHtml = debugEnabled
-      ? `<div class="tobi-debug">state=${state.playerState} stone=${state.currentStoneId ?? 'bank'} wobble=${state.wobbleTimer.toFixed(2)} sink=${state.sinkElapsed.toFixed(2)} tier=${state.altitudeTier} seed=${state.seed}</div>`
-      : '';
 
-    root.innerHTML = `
-      <div class="tobi-hud" data-screen="playing">
-        <div class="tobi-hud-top">
-          <div class="tobi-pill">${MODE_LABELS[state.mode].title.toUpperCase()} · ${deviceLabel}</div>
-          <div class="tobi-pill tobi-progress-wrap">
-            <span>${progressLabel}</span>
-            ${state.crossingId !== 'endless' ? `<div class="tobi-progress-track"><div class="tobi-progress-fill" style="width:${pct}%"></div></div>` : ''}
-            <span>${state.elapsedTime.toFixed(1)}s</span>
+    // Mount HUD DOM skeleton once when entering 'playing' to avoid per-frame DOM churn (Important #4)
+    if (lastRenderedKey !== 'playing') {
+      root.innerHTML = `
+        <div class="tobi-hud" data-screen="playing">
+          <div class="tobi-hud-top">
+            <div class="tobi-pill" id="hud-mode"></div>
+            <div class="tobi-pill tobi-progress-wrap">
+              <span id="hud-progress-label"></span>
+              <div class="tobi-progress-track" id="hud-progress-track"><div class="tobi-progress-fill" id="hud-progress-fill"></div></div>
+              <span id="hud-time"></span>
+            </div>
+            <div><div class="tobi-pill tobi-flow-badge" id="hud-flow" style="display:none;"></div></div>
           </div>
-          <div>${state.flowMultiplier >= 2 ? `<div class="tobi-pill tobi-flow-badge">FLOW ×${state.flowMultiplier}</div>` : ''}</div>
+          <div class="tobi-callout" id="hud-callout" style="opacity:0;"></div>
+          <div class="tobi-tip" id="hud-tip" style="display:none;"></div>
+          <div class="tobi-debug" id="hud-debug" style="display:none;"></div>
         </div>
-        ${calloutText ? `<div class="tobi-callout">${calloutText}</div>` : ''}
-        ${tip ? `<div class="tobi-tip">${tip}</div>` : ''}
-        ${debugHtml}
-      </div>
-    `;
-    lastRenderedKey = 'playing';
+      `;
+      lastRenderedKey = 'playing';
+    }
+
+    const modeEl = root.querySelector<HTMLElement>('#hud-mode');
+    if (modeEl) modeEl.textContent = `${MODE_LABELS[state.mode].title.toUpperCase()} · ${deviceLabel}`;
+
+    const progLabelEl = root.querySelector<HTMLElement>('#hud-progress-label');
+    if (progLabelEl) progLabelEl.textContent = progressLabel;
+
+    const trackEl = root.querySelector<HTMLElement>('#hud-progress-track');
+    if (trackEl) trackEl.style.display = state.crossingId === 'endless' ? 'none' : 'block';
+
+    const fillEl = root.querySelector<HTMLElement>('#hud-progress-fill');
+    if (fillEl) fillEl.style.width = `${pct}%`;
+
+    const timeEl = root.querySelector<HTMLElement>('#hud-time');
+    if (timeEl) timeEl.textContent = `${state.elapsedTime.toFixed(1)}s`;
+
+    const flowEl = root.querySelector<HTMLElement>('#hud-flow');
+    if (flowEl) {
+      flowEl.style.display = state.flowMultiplier >= 2 ? 'block' : 'none';
+      flowEl.textContent = `FLOW ×${state.flowMultiplier}`;
+    }
+
+    const calloutEl = root.querySelector<HTMLElement>('#hud-callout');
+    if (calloutEl) {
+      calloutEl.style.opacity = calloutText ? '1' : '0';
+      if (calloutText) calloutEl.textContent = calloutText;
+    }
+
+    const tipEl = root.querySelector<HTMLElement>('#hud-tip');
+    if (tipEl) {
+      tipEl.style.display = tip ? 'block' : 'none';
+      if (tip) tipEl.textContent = tip;
+    }
+
+    const debugEl = root.querySelector<HTMLElement>('#hud-debug');
+    if (debugEl) {
+      debugEl.style.display = debugEnabled ? 'block' : 'none';
+      if (debugEnabled) {
+        debugEl.textContent = `state=${state.playerState} stone=${state.currentStoneId ?? 'bank'} wobble=${state.wobbleTimer.toFixed(2)} sink=${state.sinkElapsed.toFixed(2)} tier=${state.altitudeTier} seed=${state.seed}`;
+      }
+    }
   };
+
+  const MODES_ORDER: GameMode[] = ['flow', 'stride', 'twister'];
 
   return {
     getScreen: () => screen,
@@ -371,6 +439,25 @@ export function createScreenController(
       selectedMode = mode;
       selectedCrossing = crossingId;
       selectedChaos = chaosKeys;
+      lastRenderedKey = '';
+    },
+    getSelection: () => ({
+      mode: selectedMode,
+      crossingId: selectedCrossing,
+      chaosKeys: selectedChaos,
+    }),
+    cycleMode: (delta: number) => {
+      const idx = MODES_ORDER.indexOf(selectedMode);
+      selectedMode = MODES_ORDER[(idx + delta + MODES_ORDER.length) % MODES_ORDER.length];
+      lastRenderedKey = '';
+    },
+    cycleCrossing: (delta: number) => {
+      const idx = CROSSING_ORDER.indexOf(selectedCrossing);
+      selectedCrossing = CROSSING_ORDER[(idx + delta + CROSSING_ORDER.length) % CROSSING_ORDER.length];
+      lastRenderedKey = '';
+    },
+    clearDisconnectBanner: () => {
+      disconnectBanner = false;
       lastRenderedKey = '';
     },
     update,

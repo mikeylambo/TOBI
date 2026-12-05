@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateCrossingGraph, getSlotSide, isLeapGap } from '../../src/sim/crossings';
+import { extendEndlessGraph, generateCrossingGraph, getSlotSide, isLeapGap } from '../../src/sim/crossings';
 
 describe('generateCrossingGraph invariants', () => {
   it('produces identical stone coordinates across all 3 modes for the same seed', () => {
@@ -43,6 +43,21 @@ describe('generateCrossingGraph invariants', () => {
           expect(new Set(slots).size).toBe(slots.length);
         }
       }
+    }
+  });
+
+  it('Critical #1: extendEndlessGraph preserves existing stone IDs, coordinates, and glyph slots without collisions', () => {
+    const base = generateCrossingGraph('endless', 7777, 'flow', false);
+    const extended = extendEndlessGraph(base, 24);
+    const extById = new Map(extended.stones.map((s) => [s.id, s]));
+    expect(extById.size).toBe(extended.stones.length);
+    for (const oldStone of base.stones) {
+      const match = extById.get(oldStone.id);
+      expect(match).toBeDefined();
+      expect(match!.x).toBe(oldStone.x);
+      expect(match!.z).toBe(oldStone.z);
+      expect(match!.slot).toBe(oldStone.slot);
+      expect(match!.isShortcut).toBe(oldStone.isShortcut);
     }
   });
 });

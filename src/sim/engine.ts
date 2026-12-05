@@ -405,13 +405,20 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         return;
       }
 
-      // Leap Gap airborne catch window
+      // Leap Gap airborne catch window (interpolate runner along arc toward leap target)
       state.leapTimer -= TUNING.DT;
       const nexts = getNextStones();
-      const leapTargets = nexts.filter((n) => {
-        const cur = getStone(state.currentStoneId);
-        return cur ? isLeapGap(cur, n) : false;
-      });
+      const cur = getStone(state.currentStoneId);
+      const leapTargets = nexts.filter((n) => (cur ? isLeapGap(cur, n) : false));
+      const leadTarget = leapTargets[0];
+      if (cur && leadTarget) {
+        const frac = Math.min(1, 1 - state.leapTimer / TUNING.TWISTER_LEAP_WINDOW);
+        state.arcProgress = frac;
+        state.playerX = cur.x + (leadTarget.x - cur.x) * frac * 0.85;
+        state.playerZ = cur.z + (leadTarget.z - cur.z) * frac * 0.85;
+        state.playerY =
+          cur.y + (leadTarget.y - cur.y) * frac + Math.sin(frac * Math.PI) * TUNING.STEP_APEX_SHORTCUT;
+      }
       const caught = leapTargets.find((n) => heldSet.has(n.slot));
       if (caught) {
         landOnStone(caught, events);
@@ -532,6 +539,14 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       const cur = getStone(state.currentStoneId);
       if (!cur) return;
 
+      if (cur.type === 'sinker') {
+        state.sinkElapsed += TUNING.DT * 2;
+        if (state.sinkElapsed >= cur.sinkDuration) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
+      }
+
       if (!heldSet.has(cur.slot)) {
         triggerSplash('released_foot', events);
         return;
@@ -562,19 +577,23 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         }
         if (pressed.length === 1) {
           const nexts = getNextStones();
-          const match = nexts.find((n) => n.slot === pressed[0] && !isLeapGap(cur, n));
+          const match = nexts.find((n) => n.slot === pressed[0]);
           if (match) {
             state.savedCount += 1;
             state.score += TUNING.SCORE_COMPOSED;
-            state.backStoneId = cur.id;
-            state.targetStoneId = match.id;
-            state.playerState = 'Stretching';
-            state.playerX = (cur.x + match.x) * 0.5;
-            state.playerY = (cur.y + match.y) * 0.5;
-            state.playerZ = (cur.z + match.z) * 0.5;
             state.wobbleReason = null;
             events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
-            events.push({ type: 'STRETCH_START', backId: cur.id, frontId: match.id });
+            if (isLeapGap(cur, match)) {
+              launchJump(match, true, events);
+            } else {
+              state.backStoneId = cur.id;
+              state.targetStoneId = match.id;
+              state.playerState = 'Stretching';
+              state.playerX = (cur.x + match.x) * 0.5;
+              state.playerY = (cur.y + match.y) * 0.5;
+              state.playerZ = (cur.z + match.z) * 0.5;
+              events.push({ type: 'STRETCH_START', backId: cur.id, frontId: match.id });
+            }
             return;
           }
           triggerSplash('mash', events);
@@ -626,7 +645,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       return events;
     }
 
-    if (state.playerState !== 'BankIdle') {
+    if (state.playerState !== 'BankIdle' && !state.twisterResumeHoldRequired) {
       state.elapsedTime += TUNING.DT;
     }
 

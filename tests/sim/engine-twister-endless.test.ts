@@ -175,4 +175,58 @@ describe('GameEngine — Twister & Endless modes', () => {
     expect(engine.getState().altitudeTier).toBeGreaterThanOrEqual(1);
     expect(engine.getState().graph.stones.length).toBeGreaterThan(initialCount);
   });
+
+  it('Critical #2 & Important #3: Twister shortcut stone recovers from wobble and does not freeze timer on hold-to-resume', () => {
+    const engine = createGameEngine({ crossingId: 'spillway', mode: 'twister', seed: 2088, chaosKeys: false });
+    const s0 = getStone(engine, 0);
+    engine.step(makeInput({ justPressed: [s0.slot], held: [s0.slot] }));
+    for (let i = 0; i < 20; i++) engine.step(makeInput({ held: [s0.slot] }));
+
+    // Pause and unpause → timer must NOT tick while waiting for hold-to-resume
+    engine.setPaused(true);
+    engine.setPaused(false);
+    const tBefore = engine.getState().elapsedTime;
+    for (let i = 0; i < 15; i++) engine.step(makeInput({ held: [] }));
+    expect(engine.getState().elapsedTime).toBe(tBefore);
+
+    // Resume holding s0 and walk to a shortcut stone
+    engine.step(makeInput({ held: [s0.slot] }));
+    let testedShortcutRecovery = false;
+    let curSlot: LogicalSlot = s0.slot;
+    for (let iter = 0; iter < 400; iter++) {
+      const s = engine.getState();
+      if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        const leapChild = cur.nextIds.map((id) => getStone(engine, id)).find((n) => isLeapGap(cur, n));
+        if (leapChild) {
+          // Leap onto shortcut
+          engine.step(makeInput({ held: [], justReleased: [cur.slot] }));
+          const startZ = engine.getState().playerZ;
+          for (let f = 0; f < 5; f++) engine.step(makeInput({ held: [] }));
+          // Important #3: runner must move during Leap Gap Airborne instead of freezing
+          expect(engine.getState().playerZ).toBeGreaterThan(startZ);
+          engine.step(makeInput({ justPressed: [leapChild.slot], held: [leapChild.slot] }));
+          expect(engine.getState().currentStoneId).toBe(leapChild.id);
+
+          // Critical #2: trigger wrong-key wobble on shortcut stone, then recover with rejoin stone's slot
+          const rejoin = getStone(engine, leapChild.nextIds[0]);
+          const wrong = ALL_STANDARD_SLOTS.find((k) => k !== leapChild.slot && k !== rejoin.slot)!;
+          engine.step(makeInput({ justPressed: [wrong], held: [leapChild.slot, wrong] }));
+          expect(engine.getState().playerState).toBe('Wobbling');
+          const recEv = engine.step(makeInput({ justPressed: [rejoin.slot], held: [leapChild.slot, rejoin.slot] }));
+          expect(recEv.some((e) => e.type === 'COMPOSED_SAVE')).toBe(true);
+          expect(engine.getState().playerState).not.toBe('Falling');
+          testedShortcutRecovery = true;
+          break;
+        }
+        const next = getStone(engine, cur.nextIds[0]);
+        engine.step(makeInput({ justPressed: [next.slot], held: [cur.slot, next.slot] }));
+        engine.step(makeInput({ held: [next.slot], justReleased: [cur.slot] }));
+        curSlot = next.slot;
+      } else {
+        engine.step(makeInput({ held: [curSlot] }));
+      }
+    }
+    expect(testedShortcutRecovery).toBe(true);
+  });
 });

@@ -134,6 +134,15 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   if (screen === 'title' && (frame.confirmPressed || frame.justPressed.length > 0)) {
     screenController.setScreen('hub');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'hub') {
+    if (frame.justPressed.includes('L0')) screenController.cycleMode(-1);
+    if (frame.justPressed.includes('L3')) screenController.cycleMode(1);
+    if (frame.justPressed.includes('L1')) screenController.cycleCrossing(1);
+    if (frame.justPressed.includes('L2')) screenController.cycleCrossing(-1);
+    if (frame.confirmPressed) {
+      const sel = screenController.getSelection();
+      startRun(sel.mode, sel.crossingId, sel.chaosKeys);
+    }
   } else if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
       engine.setPaused(true);
@@ -177,9 +186,32 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         }
       }
     }
-  } else if (screen === 'paused' && frame.pausePressed) {
-    engine.setPaused(false);
-    screenController.setScreen('playing');
+  } else if (screen === 'paused') {
+    if (frame.pausePressed || frame.confirmPressed) {
+      screenController.clearDisconnectBanner();
+      engine.setPaused(false);
+      screenController.setScreen('playing');
+    } else if (frame.retryPressed) {
+      screenController.clearDisconnectBanner();
+      const s = engine.getState();
+      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+    }
+  } else if (screen === 'results') {
+    if (frame.retryPressed) {
+      const s = engine.getState();
+      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+    } else if (frame.confirmPressed) {
+      const s = engine.getState();
+      if (s.crossingId === 'ford' || s.crossingId === 'spillway') {
+        const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
+        startRun(s.mode, next, s.chaosKeys);
+      } else {
+        startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+      }
+    }
+  } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
+    screenController.setScreen('hub');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 
   return { events, frame };
@@ -243,10 +275,12 @@ const loop = (now: number): void => {
 
   let allEvents: SimEvent[] = [];
   let lastFrame: InputFrame | null = null;
+  let anyDisconnected = false;
 
   while (accumulator >= TUNING.DT) {
     const { events, frame } = stepFixedTick();
     if (events.length > 0) allEvents = allEvents.concat(events);
+    if (frame.controllerDisconnected) anyDisconnected = true;
     lastFrame = frame;
     accumulator -= TUNING.DT;
   }
@@ -265,7 +299,7 @@ const loop = (now: number): void => {
     saveData,
     lastFrame?.activeDevice ?? inputManager.getActiveDevice(),
     (s) => inputManager.getGlyphLabel(s),
-    lastFrame?.controllerDisconnected ?? false,
+    anyDisconnected,
     debugEnabled,
     rawDt
   );
