@@ -89,6 +89,7 @@ export function createScreenController(
   let screen: ScreenName = 'title';
   let settingsOrigin: 'title' | 'hub' | 'paused' = 'hub';
   let howToOrigin: 'title' | 'hub' | 'paused' = 'hub';
+  let howToTab: 'basics' | 'stones' = 'basics';
   let splashShown = false;
   let selectedMode: GameMode = 'flow';
   let selectedCrossing: CrossingId = 'endless';
@@ -203,21 +204,18 @@ export function createScreenController(
         const rec = cid === 'endless' || cid === 'daily' ? null : save.records[`${cid}:${selectedMode}`];
         const endRec = cid === 'endless' ? save.endlessBest[selectedMode] : null;
         const dailyRec = cid === 'daily' ? save.dailyBest[`${todayKey}:${selectedMode}`] : null;
-        const badge = rec?.dryshod
-          ? `<span class="tobi-badge">DRYSHOD</span>`
-          : rec
-            ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
-            : endRec && endRec.stones > 0
-              ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
-              : dailyRec && dailyRec.stones > 0
-                ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones} today</span>`
-                : cid === 'daily'
-                  ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
-                  : '';
+        const badge = rec
+          ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
+          : endRec && endRec.stones > 0
+            ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
+            : dailyRec && dailyRec.stones > 0
+              ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones}</span>`
+              : cid === 'daily'
+                ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
+                : '';
         return `
-          <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
+          <div class="tobi-crossing-card ${cid === 'endless' ? 'featured' : ''} ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
-            <div class="tobi-crossing-sub">${cfg.subtitle}</div>
           </div>
         `;
       }).join('');
@@ -413,8 +411,8 @@ export function createScreenController(
         <div class="tobi-overlay" data-screen="results">
           <div class="tobi-card" style="max-width:480px;">
             <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · Stage ${state.stage} · ${MODE_LABELS[state.mode].title}</div>
-            <h2 style="margin:0 0 12px;font-size:32px;font-weight:900;">
-              ${state.dryshod ? 'DRYSHOD CLEAR!' : 'STAGE CLEAR!'}
+            <h2 style="margin:0 0 12px;font-size:30px;font-weight:900;">
+              STAGE CLEAR!
             </h2>
             <div class="tobi-row" style="gap:14px;margin-bottom:18px;">
               <div class="tobi-pill">TIME ${state.elapsedTime.toFixed(2)}s</div>
@@ -516,33 +514,72 @@ export function createScreenController(
       const ctrlText = touch
         ? 'Tap the <strong>Left Pad (◀ ▼ ▲ ▶)</strong> and <strong>Right Pad (A B X Y)</strong> to match the symbol on the next stone.'
         : 'Press <strong>A S D F</strong> (Left) and <strong>J K L ;</strong> (Right)—or use a controller (<strong>D-Pad + ABXY</strong>)—to match the next stone.';
+
+      const basicsHtml = `
+        <div class="tobi-setting-row" style="display:block;">
+          <div style="font-size:11px;color:#137a8c;text-transform:uppercase;letter-spacing:0.1em;">Controls</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">${ctrlText}</div>
+        </div>
+        <div class="tobi-setting-row" style="display:block;">
+          <div style="font-size:11px;color:#e06238;text-transform:uppercase;letter-spacing:0.1em;">Keep Your Balance</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">A misstep makes you wobble. Don't mash—pause a beat and hit the right symbol cleanly to recover.</div>
+        </div>
+        <div class="tobi-setting-row" style="display:block;border-bottom:none;">
+          <div style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">Torii Gates</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Cross a Torii gate every 25 stones to ascend from sunlit water into floating sky-stones.</div>
+        </div>
+      `;
+
+      const stonesHtml = `
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#f6f1e6" stroke="#1a1d21" stroke-opacity="0.25" stroke-width="3"/><text x="24" y="29" text-anchor="middle" font-size="16" font-weight="800" fill="#151920">A</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Limestone</strong><div style="font-size:12px;color:#525d68;">Steady footing. Catch your breath and read ahead.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><polygon points="24,4 40,12 44,28 34,42 14,42 4,28 8,12" fill="#c9c2b5" stroke="#3b3732" stroke-width="2.5"/><path d="M12 16 L24 24 L36 18 M24 24 L20 38" stroke="#2c2925" stroke-width="2.2" fill="none"/></svg>
+          </div>
+          <div><strong style="font-size:13px;">Cracked Stone</strong><div style="font-size:12px;color:#525d68;">Sinks beneath your feet. Keep moving.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#f5f0ff" stroke="#7c3aed" stroke-width="3.5"/><circle cx="24" cy="24" r="14" fill="none" stroke="#7c3aed" stroke-opacity="0.45" stroke-width="2"/><text x="24" y="28" text-anchor="middle" font-size="13" font-weight="800" fill="#7c3aed">×2</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Echo Stone (×2)</strong><div style="font-size:12px;color:#525d68;">Tap its symbol twice in rhythm to spring forward.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#e5edf2" stroke="#64748b" stroke-width="3"/><text x="24" y="30" text-anchor="middle" font-size="18" font-weight="800" fill="#475569">?</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Mist Stone (?)</strong><div style="font-size:12px;color:#525d68;">Stays veiled until you reach the stone right before it.</div></div>
+        </div>
+      `;
+
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="howto">
           <div class="tobi-card" style="max-width:500px;text-align:left;">
-            <h2 class="tobi-card-title" style="text-align:center;margin-bottom:12px;">HOW TO PLAY</h2>
-            <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:12px;color:#137a8c;text-transform:uppercase;letter-spacing:0.1em;">Controls</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">${ctrlText}</div>
+            <h2 class="tobi-card-title" style="text-align:center;margin-bottom:8px;">HOW TO PLAY</h2>
+            <div class="tobi-row" style="margin:4px 0 10px;">
+              <button class="tobi-btn ${howToTab === 'basics' ? 'active' : 'secondary'}" id="tab-basics">BASICS</button>
+              <button class="tobi-btn ${howToTab === 'stones' ? 'active' : 'secondary'}" id="tab-stones">THE STONES</button>
             </div>
-            <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:12px;color:#e06238;text-transform:uppercase;letter-spacing:0.1em;">Keep Your Balance</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">A misstep makes you wobble. Don't mash—pause a beat and hit the right symbol cleanly to recover.</div>
-            </div>
-            <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:12px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">The Stones</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.55;">
-                • <strong>Cracked Stone:</strong> Sinks beneath your feet. Keep moving.<br/>
-                • <strong>Echo Stone (×2):</strong> Tap twice in rhythm to spring forward.<br/>
-                • <strong>Mist Stone (?):</strong> Reveals itself only as you approach.<br/>
-                • <strong>Torii Gates:</strong> Cross every 25 stones to ascend higher.
-              </div>
-            </div>
-            <div class="tobi-row" style="margin-top:16px;">
+            ${howToTab === 'basics' ? basicsHtml : stonesHtml}
+            <div class="tobi-row" style="margin-top:12px;">
               <button class="tobi-btn primary-glow" id="btn-close-howto">GOT IT</button>
             </div>
           </div>
         </div>
       `;
+      root.querySelector('#tab-basics')?.addEventListener('click', () => {
+        howToTab = 'basics';
+        lastRenderedKey = '';
+      });
+      root.querySelector('#tab-stones')?.addEventListener('click', () => {
+        howToTab = 'stones';
+        lastRenderedKey = '';
+      });
       root.querySelector('#btn-close-howto')?.addEventListener('click', () => closeHowTo());
     }
   };
@@ -585,7 +622,7 @@ export function createScreenController(
         calloutText = `TORII GATE ${ev.gateIndex}!`;
         calloutTimer = 1.1;
       } else if (ev.type === 'VICTORY_LAND') {
-        calloutText = ev.dryshod ? 'DRYSHOD!!' : 'CROSSED!!';
+        calloutText = 'CROSSED!!';
         calloutTimer = 1.2;
       }
     }
@@ -595,7 +632,7 @@ export function createScreenController(
     }
 
     if (screen !== 'playing') {
-      const key = `${screen}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
+      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
         lastRenderedKey = key;
         renderStaticScreen(save, state);

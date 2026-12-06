@@ -50,7 +50,12 @@ audio.setVolumes(
 );
 
 const renderer = createSceneRenderer(canvas);
-window.addEventListener('resize', () => renderer.resize());
+const handleViewportResize = (): void => {
+  renderer.resize();
+};
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 120));
+window.visualViewport?.addEventListener('resize', handleViewportResize);
 
 let engine = createGameEngine({
   crossingId: initialCrossing,

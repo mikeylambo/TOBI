@@ -1148,8 +1148,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   };
 
   const resize = (): void => {
-    const w = canvas.clientWidth || window.innerWidth;
-    const h = canvas.clientHeight || window.innerHeight;
+    const w = Math.max(1, window.visualViewport?.width ?? window.innerWidth);
+    const h = Math.max(1, window.visualViewport?.height ?? window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 44 : 34;
     camera.updateProjectionMatrix();
