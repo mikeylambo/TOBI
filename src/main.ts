@@ -226,6 +226,9 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       engine.setPaused(true);
       screenController.setScreen('paused');
       inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+    } else if (frame.retryPressed && engine.getState().playerState !== 'Cleared') {
+      const s = engine.getState();
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
     } else {
       events = engine.step(frame);
       audio.handleEvents(events, engine.getState());
@@ -285,14 +288,13 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         }
       }
 
-      // Show Endless/Daily Run Summary right after splash
+      // Show Endless/Daily Run Summary right after splash on every completed run (>= 1 stone)
       const stAfter = engine.getState();
-      const minStonesForSummary = stAfter.crossingId === 'daily' ? 3 : 10;
       if (
         (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
         stAfter.playerState === 'Falling' &&
         stAfter.splashTimer >= 1.15 &&
-        (stAfter.stonesCrossed >= minStonesForSummary || stAfter.stonesCrossed > runStartPbStones)
+        stAfter.stonesCrossed >= 1
       ) {
         const newlyDone = getActiveGoals(saveData.completedGoalIds).filter((g) => g.check(stAfter));
         if (newlyDone.length > 0) {
@@ -306,6 +308,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           maxFlow: stAfter.maxFlow,
           completedGoalLabels: newlyDone.map((g) => g.label),
         });
+        inputManager.clearTouch();
         engine.setPaused(true);
         screenController.setScreen('results');
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
