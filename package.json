@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:itch": "node scripts/build-itch.mjs",
     "preview": "vite preview --port 4173",
     "check": "tsc --noEmit",
     "typecheck": "tsc --noEmit",

@@ -6,3 +6,5 @@ playwright-report/
 .DS_Store
 .vercel
 tobi-yt-playable.zip
+tobi-itch.zip
+dist-itch/

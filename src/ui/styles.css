@@ -558,8 +558,8 @@
 
 .tobi-swatch.active {
   border-color: var(--stone-ink);
-  transform: scale(1.16);
-  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--stone-ink);
+  transform: scale(1.06);
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px var(--stone-ink);
 }
 
 .tobi-swatch.locked {
@@ -973,8 +973,20 @@
   .tobi-crossing-title { font-size: 13px; }
   .tobi-crossing-stat { font-size: 11px; margin-top: 3px; }
   .tobi-mode-desc { font-size: 12px; margin: 2px 0 10px; }
-  .tobi-meta-strip { padding: 7px 10px; gap: 6px; }
-  .tobi-swatch-lbl { display: none; }
+  .tobi-meta-strip {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 11px;
+    gap: 7px;
+  }
+  .tobi-rank-pill {
+    white-space: normal;
+    line-height: 1.3;
+  }
+  .tobi-swatch-wrap {
+    justify-content: space-between;
+  }
+  .tobi-swatch-lbl { display: inline; }
   .tobi-hud { padding: max(10px, env(safe-area-inset-top)) 12px 12px; }
   .tobi-progress-track { width: 82px; }
   .tobi-pill { padding: 5px 10px; font-size: 11px; }

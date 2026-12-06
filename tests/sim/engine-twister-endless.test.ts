@@ -297,5 +297,38 @@ describe('GameEngine — Twister & Endless modes', () => {
     }
     expect(engine.getState().flowMultiplier).toBe(3);
     expect(engine.getState().flow4Streak).toBe(0);
+    expect(engine.getState().surgeActive).toBe(false);
+
+    // Rebuild back to Flow ×4 and cross 6 stones at ×4: earlier ×4 steps must NOT count toward Surge (needs 10 consecutive)
+    let x4StepsAfterRecovery = 0;
+    let guard = 0;
+    while (x4StepsAfterRecovery < 6 && guard < 1500) {
+      guard++;
+      const s = engine.getState();
+      if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        const next = getStone(engine, cur.nextIds[0]);
+        const prevStones = s.stonesCrossed;
+        if (next.type === 'chord' && next.chordSlot) {
+          engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
+        } else {
+          engine.step(makeInput({ justPressed: [next.slot] }));
+        }
+        // Wait for landing
+        for (let f = 0; f < 20 && engine.getState().playerState === 'Airborne'; f++) {
+          engine.step(makeInput());
+        }
+        const after = engine.getState();
+        if (after.stonesCrossed > prevStones && after.flowMultiplier === 4) {
+          x4StepsAfterRecovery++;
+        }
+      } else {
+        engine.step(makeInput());
+      }
+    }
+    expect(engine.getState().flowMultiplier).toBe(4);
+    expect(engine.getState().flow4Streak).toBe(6);
+    expect(engine.getState().surgeActive).toBe(false);
+    expect(engine.getState().triggeredSurge).toBe(false);
   });
 });

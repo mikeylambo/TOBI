@@ -201,17 +201,47 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   loadSkybox('./art/skybox-day.jpg', 'day');
   loadSkybox('./art/skybox-cloud.jpg', 'cloud');
 
-  // Volumetric-feel sunlit god-ray shafts drifting gently across the crossing
+  // Volumetric-feel sunlit god-ray shafts with soft feathered alpha-gradient (no hard quad edges)
   const godRaysGroup = new THREE.Group();
+  const makeGodRayAlphaMap = (): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(64, 128);
+    for (let y = 0; y < 128; y++) {
+      const ny = y / 127;
+      // Soft vertical fade at both top and bottom ends
+      const vy = Math.sin(Math.PI * ny);
+      const vySoft = vy * vy;
+      for (let x = 0; x < 64; x++) {
+        const nx = (x / 63) * 2 - 1; // -1..1
+        // Smooth bell curve across width so edges fade smoothly to 0
+        const vx = Math.max(0, 1 - nx * nx);
+        const a = Math.round(255 * vx * vx * vySoft);
+        const idx = (y * 64 + x) * 4;
+        img.data[idx] = a;
+        img.data[idx + 1] = a;
+        img.data[idx + 2] = a;
+        img.data[idx + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const godRayAlpha = makeGodRayAlphaMap();
   const godRayMat = new THREE.MeshBasicMaterial({
     color: 0xfff4d2,
+    alphaMap: godRayAlpha,
     transparent: true,
-    opacity: 0.09,
+    opacity: 0.14,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const godRayGeo = new THREE.PlaneGeometry(2.6, 22);
+  const godRayGeo = new THREE.PlaneGeometry(3.2, 22);
   for (let i = 0; i < 6; i++) {
     const ray = new THREE.Mesh(godRayGeo, godRayMat);
     ray.position.set(-4 + i * 2.1, 8.5, i * 6.5 + 4);
