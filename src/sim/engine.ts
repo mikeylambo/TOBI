@@ -132,7 +132,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
   ): void => {
     state.playerState = 'Falling';
     state.splashTimer = 0;
-    state.fallVelY = 1.8;
+    state.fallVelY = 2.4;
     state.dryshod = false;
     state.flowMultiplier = 1;
     state.flowSteps = 0;
@@ -688,6 +688,10 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     if (state.playerState === 'Falling') {
       state.splashTimer += TUNING.DT;
       state.fallVelY -= TUNING.GRAVITY * TUNING.DT;
+      if (!isSkyEnvironment() && state.playerY < -0.35) {
+        // Water buoyancy/drag after plunging below the river surface
+        state.fallVelY *= 0.88;
+      }
       state.playerY += state.fallVelY * TUNING.DT;
       if (state.splashTimer >= TUNING.SPLASH_RESET_DELAY) {
         reset();

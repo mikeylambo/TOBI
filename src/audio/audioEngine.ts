@@ -44,7 +44,10 @@ export function createAudioEngine(): AudioEngine {
 
   let ambientStarted = false;
   let musicAttempted = false;
-  let musicSource: AudioBufferSourceNode | null = null;
+  let musicLoaded = false;
+  let stemBaseGain: GainNode | null = null;
+  let stemGrooveGain: GainNode | null = null;
+  let stemSoarGain: GainNode | null = null;
 
   let masterVol = 0.85;
   let sfxVol = 0.9;
@@ -87,28 +90,43 @@ export function createAudioEngine(): AudioEngine {
     }
     if (!musicAttempted && ctx && musicGain) {
       musicAttempted = true;
-      void tryLoadCustomMusic(ctx, musicGain, '/audio/tobi-theme.mp3');
+      void loadAdaptiveOstStems(ctx, musicGain);
     }
     return ctx;
   };
 
-  /** Optional drop-in music track: place public/audio/tobi-theme.mp3 and it loops seamlessly. */
-  const tryLoadCustomMusic = async (ac: AudioContext, dest: GainNode, url: string): Promise<void> => {
+  /** Load Mike's 3 synchronized adaptive OST stems (Shadowed Harp - 71 BPM) sample-locked! */
+  const loadAdaptiveOstStems = async (ac: AudioContext, dest: GainNode): Promise<void> => {
+    const urls = ['/audio/ost-base.m4a', '/audio/ost-groove.m4a', '/audio/ost-soar.m4a'];
     try {
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const contentType = res.headers.get('content-type') ?? '';
-      if (contentType.includes('text/html')) return;
-      const arr = await res.arrayBuffer();
-      const decoded = await ac.decodeAudioData(arr);
-      const src = ac.createBufferSource();
-      src.buffer = decoded;
-      src.loop = true;
-      src.connect(dest);
-      src.start();
-      musicSource = src;
+      const responses = await Promise.all(urls.map((u) => fetch(u)));
+      if (responses.some((r) => !r.ok || (r.headers.get('content-type') ?? '').includes('text/html'))) {
+        return;
+      }
+      const buffers = await Promise.all(
+        responses.map(async (r) => ac.decodeAudioData(await r.arrayBuffer()))
+      );
+
+      stemBaseGain = ac.createGain();
+      stemGrooveGain = ac.createGain();
+      stemSoarGain = ac.createGain();
+      stemBaseGain.gain.value = 1.0;
+      stemGrooveGain.gain.value = 0.25;
+      stemSoarGain.gain.value = 0.0001;
+
+      const gains = [stemBaseGain, stemGrooveGain, stemSoarGain];
+      const startAt = ac.currentTime + 0.06;
+      for (let i = 0; i < buffers.length; i++) {
+        const src = ac.createBufferSource();
+        src.buffer = buffers[i];
+        src.loop = true;
+        src.connect(gains[i]);
+        gains[i].connect(dest);
+        src.start(startAt);
+      }
+      musicLoaded = true;
     } catch {
-      // No custom track dropped in yet — stay cleanly on biome ambience + Foley
+      // Stems unavailable offline — stay cleanly on biome ambience + Foley
     }
   };
 
@@ -188,14 +206,14 @@ export function createAudioEngine(): AudioEngine {
 
   const duckMix = (ac: AudioContext): void => {
     const now = ac.currentTime;
-    if (musicGain && musicSource) {
+    if (musicGain && musicLoaded) {
       const target = musicVol * 0.85;
       musicGain.gain.cancelScheduledValues(now);
       if (target <= 0.0001) {
         musicGain.gain.setValueAtTime(0, now);
       } else {
-        musicGain.gain.setValueAtTime(target * 0.62, now);
-        musicGain.gain.exponentialRampToValueAtTime(target, now + 0.45);
+        musicGain.gain.setValueAtTime(target * 0.58, now);
+        musicGain.gain.exponentialRampToValueAtTime(target, now + 0.55);
       }
     }
     if (ambienceGain) {
@@ -305,6 +323,23 @@ export function createAudioEngine(): AudioEngine {
       riverGain.gain.setTargetAtTime(riverTarget, now, 0.25);
       rapidsGain.gain.setTargetAtTime(rapidsTarget, now, 0.25);
       windGain.gain.setTargetAtTime(windTarget, now, 0.25);
+    }
+
+    // Smoothly mix the 3 synchronized OST stems with gameplay momentum & altitude
+    if (musicLoaded && stemBaseGain && stemGrooveGain && stemSoarGain) {
+      const activeRun = state.playerState !== 'BankIdle' && state.playerState !== 'Falling';
+      const grooveTarget = activeRun ? 1.0 : state.playerState === 'Falling' ? 0.15 : 0.28;
+      const soarTarget =
+        !activeRun
+          ? 0.0001
+          : state.flowMultiplier >= 3 || state.altitudeTier >= 2
+            ? 1.0
+            : state.flowMultiplier >= 2 || state.altitudeTier >= 1
+              ? 0.55
+              : 0.0001;
+      stemBaseGain.gain.setTargetAtTime(1.0, now, 0.35);
+      stemGrooveGain.gain.setTargetAtTime(grooveTarget, now, 0.35);
+      stemSoarGain.gain.setTargetAtTime(soarTarget, now, 0.55);
     }
 
     // Subtle stone-creak rumble while standing on a Sinker stone
