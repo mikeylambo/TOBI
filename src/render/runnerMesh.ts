@@ -108,9 +108,41 @@ export function createRunnerMesh(): RunnerRig {
 
   let animTime = 0;
   let echoHopTimer = 0;
+  let mixer: THREE.AnimationMixer | null = null;
+  const actions: Partial<Record<'Leap' | 'Wobble' | 'Splash', THREE.AnimationAction>> = {};
+  let activeClip: 'Leap' | 'Wobble' | 'Splash' | null = null;
+  let lastPlayerState: GameState['playerState'] | null = null;
+  let lastTargetStoneId: number | null = null;
+
+  const playClip = (name: 'Leap' | 'Wobble' | 'Splash' | null, forceRestart = false): void => {
+    if (!mixer) return;
+    if (name === activeClip && !forceRestart) return;
+    if (activeClip && actions[activeClip]) {
+      actions[activeClip]!.fadeOut(0.1);
+    }
+    activeClip = name;
+    if (name && actions[name]) {
+      const act = actions[name]!;
+      act.reset();
+      if (name === 'Wobble') {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.timeScale = 1.25;
+      } else if (name === 'Leap') {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+        act.timeScale = 1.45;
+      } else {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+        act.timeScale = 1.15;
+      }
+      act.fadeIn(0.06).play();
+    }
+  };
 
   const triggerEchoHop = (): void => {
     echoHopTimer = 0.22;
+    playClip('Leap', true);
   };
 
   const update = (
@@ -205,7 +237,7 @@ export function createRunnerMesh(): RunnerRig {
         rightArm.rotation.z = -0.85;
       }
     } else if (state.playerState === 'Wobbling') {
-      const sway = Math.sin(animTime * 24) * 0.38;
+      const sway = Math.sin(animTime * 24) * (mixer ? 0.16 : 0.38);
       bodyPivot.rotation.z = sway;
       leftArm.rotation.x = animTime * 18;
       rightArm.rotation.x = -animTime * 18;
@@ -213,8 +245,12 @@ export function createRunnerMesh(): RunnerRig {
       rightArm.rotation.z = -0.7;
       scarfTail.rotation.y = Math.sin(animTime * 24) * 0.6;
     } else if (state.playerState === 'Falling') {
-      bodyPivot.rotation.x = animTime * 11;
-      bodyPivot.rotation.z = animTime * 7;
+      if (mixer) {
+        bodyPivot.rotation.x = Math.min(0.85, state.splashTimer * 1.9);
+      } else {
+        bodyPivot.rotation.x = animTime * 11;
+        bodyPivot.rotation.z = animTime * 7;
+      }
       leftArm.rotation.z = 1.4;
       rightArm.rotation.z = -1.4;
       leftLeg.rotation.x = Math.sin(animTime * 20) * 0.8;
@@ -241,6 +277,21 @@ export function createRunnerMesh(): RunnerRig {
         rightArm.rotation.z = -2.6 - Math.sin(ct * 14) * 0.18;
       }
     }
+    if (mixer) {
+      if (state.playerState === 'Airborne') {
+        const newLeap = lastPlayerState !== 'Airborne' || state.targetStoneId !== lastTargetStoneId;
+        playClip('Leap', newLeap);
+      } else if (state.playerState === 'Wobbling') {
+        playClip('Wobble', lastPlayerState !== 'Wobbling');
+      } else if (state.playerState === 'Falling') {
+        playClip('Splash', lastPlayerState !== 'Falling');
+      } else if (echoHopTimer <= 0) {
+        playClip(null);
+      }
+      mixer.update(dt);
+    }
+    lastPlayerState = state.playerState;
+    lastTargetStoneId = state.targetStoneId;
   };
 
   const loadCustomGlb = (url: string): void => {
@@ -258,10 +309,20 @@ export function createRunnerMesh(): RunnerRig {
           if ((obj as THREE.Mesh).isMesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
+            obj.frustumCulled = false;
           }
         });
         bodyPivot.clear();
         bodyPivot.add(model);
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(model);
+          for (const clip of gltf.animations) {
+            if (clip.name === 'Leap' || clip.name === 'Wobble' || clip.name === 'Splash') {
+              actions[clip.name] = mixer.clipAction(clip);
+            }
+          }
+        }
       },
       undefined,
       () => {

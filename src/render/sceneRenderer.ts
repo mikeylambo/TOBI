@@ -323,6 +323,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   scene.add(vfxGroup);
 
   const runner = createRunnerMesh();
+  runner.loadCustomGlb('/models/tobi-runner.glb');
   scene.add(runner.root);
 
   // Procedural Limestone PBR materials

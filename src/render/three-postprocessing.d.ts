@@ -34,6 +34,7 @@ declare module 'three/addons/loaders/GLTFLoader.js' {
   import type * as THREE from 'three';
   export interface GLTFResult {
     scene: THREE.Group;
+    animations?: THREE.AnimationClip[];
   }
   export class GLTFLoader {
     load(
