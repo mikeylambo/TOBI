@@ -166,28 +166,36 @@ function getEndlessPacing(index: number): {
   sinkerWeight: number;
   echoWeight: number;
   mistWeight: number;
+  chordWeight: number;
 } {
   // Tier 0 (0-24): Sunlit River — Stable + Sinkers + first Echo stones
   if (index < 10) {
-    return { sinkDuration: 1.35, sinkerWeight: 0.22, echoWeight: 0.0, mistWeight: 0.0 };
+    return { sinkDuration: 1.35, sinkerWeight: 0.22, echoWeight: 0.0, mistWeight: 0.0, chordWeight: 0.0 };
   }
   if (index < 25) {
-    return { sinkDuration: 1.22, sinkerWeight: 0.30, echoWeight: 0.16, mistWeight: 0.0 };
+    return { sinkDuration: 1.22, sinkerWeight: 0.30, echoWeight: 0.16, mistWeight: 0.0, chordWeight: 0.0 };
   }
-  // Tier 1 (25-49): Golden Rapids — Sinkers + Echo + first Mist stones
+  // Tier 1 (25-49): Golden Rapids — Chasing Current + Sinkers + Echo + Mist + Chord (28+)
   if (index < 50) {
-    return { sinkDuration: 1.08, sinkerWeight: 0.34, echoWeight: 0.20, mistWeight: 0.14 };
+    return {
+      sinkDuration: 1.08,
+      sinkerWeight: 0.30,
+      echoWeight: 0.18,
+      mistWeight: 0.14,
+      chordWeight: index >= 28 ? 0.12 : 0.0,
+    };
   }
-  // Tier 2 (50-74): Cloud Gorge — Floating sky-stones, faster Droppers + Mist + Echo
+  // Tier 2 (50-74): Cloud Gorge — Floating sky-stones, faster Droppers + Mist + Echo + Chord
   if (index < 75) {
-    return { sinkDuration: 0.94, sinkerWeight: 0.38, echoWeight: 0.22, mistWeight: 0.22 };
+    return { sinkDuration: 0.94, sinkerWeight: 0.34, echoWeight: 0.18, mistWeight: 0.18, chordWeight: 0.15 };
   }
   // Tier 3 (75+): Twilight Summit — Peak pace
   return {
     sinkDuration: TUNING.SINK_TIME_ENDLESS_FLOOR,
-    sinkerWeight: 0.42,
-    echoWeight: 0.22,
-    mistWeight: 0.24,
+    sinkerWeight: 0.36,
+    echoWeight: 0.18,
+    mistWeight: 0.20,
+    chordWeight: 0.16,
   };
 }
 
@@ -223,6 +231,8 @@ export function generateCrossingGraph(
     countOverride ??
     (isEndlessType(crossingId) ? cfg.stoneCount : cfg.stageStoneCounts[clampedStage - 1]);
   const geoRng = createRng(stageSeed);
+  const lanternRng = createRng((stageSeed ^ 0x51a7e29) >>> 0);
+  let nextLanternAt = 12 + Math.floor(lanternRng.next() * 4); // Variable 12–15 stones
 
   const stageSinkScale = 1 - (clampedStage - 1) * 0.12;
   const stageHazardBoost = (clampedStage - 1) * 0.08;
@@ -239,6 +249,7 @@ export function generateCrossingGraph(
           sinkerWeight: Math.min(0.50, cfg.sinkerWeight + stageHazardBoost),
           echoWeight: cfg.echoWeight > 0 ? Math.min(0.26, cfg.echoWeight + stageHazardBoost * 0.5) : 0,
           mistWeight: cfg.mistWeight > 0 ? Math.min(0.26, cfg.mistWeight + stageHazardBoost * 0.5) : 0,
+          chordWeight: 0,
         };
 
     if (i > 0) {
@@ -264,6 +275,18 @@ export function generateCrossingGraph(
         type = 'echo';
       } else if (r < pacing.sinkerWeight + pacing.echoWeight + pacing.mistWeight) {
         type = 'mist';
+      } else if (mode !== 'twister' && r < pacing.sinkerWeight + pacing.echoWeight + pacing.mistWeight + pacing.chordWeight) {
+        type = 'chord';
+      }
+    }
+
+    let hasLantern = false;
+    if (isEndlessType(crossingId) && i >= nextLanternAt) {
+      if ((i + 1) % 25 === 0) {
+        nextLanternAt = i + 1;
+      } else {
+        hasLantern = true;
+        nextLanternAt = i + 12 + Math.floor(lanternRng.next() * 4); // Variable 12–15 spacing
       }
     }
 
@@ -279,10 +302,11 @@ export function generateCrossingGraph(
       type,
       side,
       slot: 'L0',
+      hasLantern,
       isShortcut: false,
       nextIds: i < mainCount - 1 ? [i + 1] : [],
       sinkDuration: pacing.sinkDuration,
-      radius: type === 'stable' ? 0.72 : 0.66,
+      radius: type === 'chord' ? 0.78 : type === 'stable' ? 0.72 : 0.66,
     });
   }
 
@@ -333,7 +357,11 @@ export function assignGlyphs(
       forbidden.add(mainStones[i - 1].slot);
     }
 
-    if (mode === 'twister') {
+    if (stone.type === 'chord' && mode !== 'twister') {
+      // Chord stone always pairs 1 Left-hand slot + 1 Right-hand slot
+      stone.slot = pickDifferent(stone.id, leftPool, forbidden);
+      stone.chordSlot = pickDifferent(stone.id + 1009, rightPool, forbidden);
+    } else if (mode === 'twister') {
       const targetSide: HandSide = i % 2 === 0 ? 'left' : 'right';
       const pool = targetSide === 'left' ? leftPool : rightPool;
       if (i > 0) forbidden.add(mainStones[i - 1].slot);

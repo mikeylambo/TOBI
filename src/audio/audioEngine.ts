@@ -356,6 +356,17 @@ export function createAudioEngine(): AudioEngine {
         playFilteredNoise(ctx, 0.028, 1900, 0.15, 'bandpass', 2.0);
         playTone(ctx, 523.25, 0.16, 'triangle', 0.2, undefined, 0, 0.004);
         playTone(ctx, 783.99, 0.22, 'sine', 0.15, undefined, 0.025, 0.006);
+      } else if (ev.type === 'CHORD_PRIME') {
+        playFilteredNoise(ctx, 0.02, 2100, 0.12, 'bandpass', 2.2);
+        playTone(ctx, 440.0, 0.1, 'triangle', 0.14, undefined, 0, 0.003);
+      } else if (ev.type === 'LANTERN_COLLECT') {
+        playTone(ctx, 587.33, 0.24, 'triangle', 0.2, undefined, 0, 0.005);
+        playTone(ctx, 880.0, 0.3, 'sine', 0.18, undefined, 0.045, 0.006);
+        playTone(ctx, 1174.66, 0.4, 'sine', 0.14, undefined, 0.09, 0.008);
+      } else if (ev.type === 'SURGE_START') {
+        playTone(ctx, 392.0, 0.55, 'triangle', 0.22, undefined, 0, 0.01);
+        playTone(ctx, 587.33, 0.65, 'sine', 0.18, undefined, 0.05, 0.01);
+        playTone(ctx, 783.99, 0.8, 'sine', 0.16, undefined, 0.1, 0.012);
       } else if (ev.type === 'MILESTONE_GATE') {
         // Sacred wooden clapper (hyōshigi) + deep resonant shrine bell
         duckMix(ctx);

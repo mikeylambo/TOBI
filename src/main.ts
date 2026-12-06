@@ -7,6 +7,7 @@ import { createSaveStore } from './persistence/saveStore';
 import { createSceneRenderer } from './render/sceneRenderer';
 import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
 import { createGameEngine } from './sim/engine';
+import { getActiveGoals } from './sim/goals';
 import { TUNING } from './sim/tuning';
 import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent } from './sim/types';
 import { createScreenController, type ScreenName } from './ui/screenController';
@@ -76,6 +77,7 @@ let engine = createGameEngine({
   extendedWobble: saveData.settings.extendedWobble,
 });
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
+renderer.setScarfPalette(saveData.selectedScarf);
 
 const getPbStoneFor = (crossingId: CrossingId, mode: GameMode): number => {
   if (crossingId === 'endless') return saveData.endlessBest[mode]?.stones ?? 0;
@@ -165,6 +167,10 @@ const screenController = createScreenController(uiRoot, {
   onSetPlayerName: (name) => {
     saveData = saveStore.setPlayerName(name);
   },
+  onSelectScarf: (scarf) => {
+    saveData = saveStore.setSelectedScarf(scarf);
+    renderer.setScarfPalette(scarf);
+  },
   onUserGesture: () => audio.unlock(),
 });
 
@@ -239,6 +245,8 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
             saveData = saveStore.markOnboarding('seenEcho');
           } else if (landedStone?.type === 'mist' && !saveData.onboarding.seenMist) {
             saveData = saveStore.markOnboarding('seenMist');
+          } else if (landedStone?.type === 'chord' && !saveData.onboarding.seenChord) {
+            saveData = saveStore.markOnboarding('seenChord');
           }
           if (stNow.mode === 'stride' && !saveData.onboarding.seenStride) {
             saveData = saveStore.markOnboarding('seenStride');
@@ -286,12 +294,17 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         stAfter.splashTimer >= 1.15 &&
         (stAfter.stonesCrossed >= minStonesForSummary || stAfter.stonesCrossed > runStartPbStones)
       ) {
+        const newlyDone = getActiveGoals(saveData.completedGoalIds).filter((g) => g.check(stAfter));
+        if (newlyDone.length > 0) {
+          saveData = saveStore.completeGoals(newlyDone.map((g) => g.id));
+        }
         screenController.setRunSummary({
           isNewBest: stAfter.stonesCrossed > runStartPbStones && stAfter.stonesCrossed > 0,
           stones: stAfter.stonesCrossed,
           milestones: stAfter.milestonesCleared,
           score: stAfter.score,
           maxFlow: stAfter.maxFlow,
+          completedGoalLabels: newlyDone.map((g) => g.label),
         });
         engine.setPaused(true);
         screenController.setScreen('results');

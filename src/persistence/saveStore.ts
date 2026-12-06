@@ -1,4 +1,5 @@
 import type { CrossingId, GameMode } from '../sim/types';
+import type { ScarfPaletteId } from '../sim/goals';
 import type { GamepadLeftLayout } from '../input/inputManager';
 
 export const SAVE_KEY = 'tobi_save_v1';
@@ -29,6 +30,8 @@ export interface SaveSettings {
 export interface SaveData {
   version: number;
   playerName: string;
+  selectedScarf: ScarfPaletteId;
+  completedGoalIds: string[];
   chaosKeysUnlocked: boolean;
   twisterUnlocked: boolean;
   records: Record<string, CrossingRecord>;
@@ -43,8 +46,21 @@ export interface SaveData {
     seenSinker: boolean;
     seenEcho: boolean;
     seenMist: boolean;
+    seenChord: boolean;
   };
   settings: SaveSettings;
+}
+
+export function getBestOverallStones(data: SaveData): number {
+  let best = Math.max(
+    data.endlessBest.flow?.stones ?? 0,
+    data.endlessBest.stride?.stones ?? 0,
+    data.endlessBest.twister?.stones ?? 0
+  );
+  for (const rec of Object.values(data.dailyBest)) {
+    if (rec && rec.stones > best) best = rec.stones;
+  }
+  return best;
 }
 
 export interface SaveStore {
@@ -59,6 +75,8 @@ export interface SaveStore {
   recordDailyScore(dateKey: string, mode: GameMode, stones: number, score: number): SaveData;
   updateSettings(partial: Partial<SaveSettings>): SaveData;
   setPlayerName(name: string): SaveData;
+  setSelectedScarf(scarf: ScarfPaletteId): SaveData;
+  completeGoals(goalIds: string[]): SaveData;
   markOnboarding(flag: keyof SaveData['onboarding']): SaveData;
   reset(): SaveData;
 }
@@ -67,6 +85,8 @@ export function createDefaultSave(): SaveData {
   return {
     version: SAVE_VERSION,
     playerName: '',
+    selectedScarf: 'vermilion',
+    completedGoalIds: [],
     chaosKeysUnlocked: false,
     twisterUnlocked: false,
     records: {},
@@ -85,6 +105,7 @@ export function createDefaultSave(): SaveData {
       seenSinker: false,
       seenEcho: false,
       seenMist: false,
+      seenChord: false,
     },
     settings: {
       masterVolume: 0.85,
@@ -129,6 +150,8 @@ export function createSaveStore(storage?: Storage): SaveStore {
         },
         records: parsed.records ?? {},
         dailyBest: parsed.dailyBest ?? {},
+        completedGoalIds: Array.isArray(parsed.completedGoalIds) ? parsed.completedGoalIds : [],
+        selectedScarf: parsed.selectedScarf ?? 'vermilion',
       };
     } catch {
       return fallback;
@@ -219,6 +242,31 @@ export function createSaveStore(storage?: Storage): SaveStore {
     return data;
   };
 
+  const setSelectedScarf: SaveStore['setSelectedScarf'] = (scarf) => {
+    const data = load();
+    data.selectedScarf = scarf;
+    save(data);
+    return data;
+  };
+
+  const completeGoals: SaveStore['completeGoals'] = (goalIds) => {
+    if (goalIds.length === 0) return load();
+    const data = load();
+    const set = new Set(data.completedGoalIds);
+    let changed = false;
+    for (const id of goalIds) {
+      if (!set.has(id)) {
+        set.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      data.completedGoalIds = Array.from(set);
+      save(data);
+    }
+    return data;
+  };
+
   const markOnboarding: SaveStore['markOnboarding'] = (flag) => {
     const data = load();
     if (!data.onboarding[flag]) {
@@ -242,6 +290,8 @@ export function createSaveStore(storage?: Storage): SaveStore {
     recordDailyScore,
     updateSettings,
     setPlayerName,
+    setSelectedScarf,
+    completeGoals,
     markOnboarding,
     reset,
   };

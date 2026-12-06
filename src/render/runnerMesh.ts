@@ -5,6 +5,7 @@ import type { GameState, StoneNode } from '../sim/types';
 export interface RunnerRig {
   root: THREE.Group;
   loadCustomGlb(url: string): void;
+  setScarfColor(hex: number): void;
   triggerEchoHop(): void;
   update(state: Readonly<GameState>, stonesById: Map<number, StoneNode>, dt: number): void;
 }
@@ -113,6 +114,16 @@ export function createRunnerMesh(): RunnerRig {
   let activeClip: 'Leap' | 'Wobble' | 'Splash' | null = null;
   let lastPlayerState: GameState['playerState'] | null = null;
   let lastTargetStoneId: number | null = null;
+  let glbScarfMats: THREE.MeshStandardMaterial[] = [];
+  let currentScarfHex = 0xd94832;
+
+  const setScarfColor = (hex: number): void => {
+    currentScarfHex = hex;
+    scarfMat.color.setHex(hex);
+    for (const m of glbScarfMats) {
+      m.color.setHex(hex);
+    }
+  };
 
   const playClip = (name: 'Leap' | 'Wobble' | 'Splash' | null, forceRestart = false): void => {
     if (!mixer) return;
@@ -305,11 +316,21 @@ export function createRunnerMesh(): RunnerRig {
         const scale = 1.55 / h;
         model.scale.setScalar(scale);
         model.position.y = -box.min.y * scale;
+        glbScarfMats = [];
         model.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
             obj.frustumCulled = false;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) {
+              const std = m as THREE.MeshStandardMaterial;
+              if (std && std.name === 'red' && std.color) {
+                glbScarfMats.push(std);
+                std.color.setHex(currentScarfHex);
+              }
+            }
           }
         });
         bodyPivot.clear();
@@ -331,5 +352,5 @@ export function createRunnerMesh(): RunnerRig {
     );
   };
 
-  return { root, loadCustomGlb, triggerEchoHop, update };
+  return { root, loadCustomGlb, setScarfColor, triggerEchoHop, update };
 }
