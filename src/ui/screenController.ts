@@ -65,7 +65,7 @@ const MODE_LABELS: Record<GameMode, { title: string; desc: string }> = {
   twister: { title: 'Twister', desc: 'Hold your footing as you stretch from stone to stone.' },
 };
 
-const CROSSING_ORDER: CrossingId[] = ['endless', 'daily', 'ford', 'spillway', 'cloud'];
+const CROSSING_ORDER: CrossingId[] = ['endless', 'daily'];
 const BIOME_ACCENTS: Record<CrossingId, string> = {
   endless: '#137a8c',
   daily: '#7c3aed',
@@ -199,14 +199,15 @@ export function createScreenController(
         .join('');
 
       const todayKey = getDailyDateKey();
+      if (selectedCrossing !== 'endless' && selectedCrossing !== 'daily') {
+        selectedCrossing = 'endless';
+      }
       const crossingCards = CROSSING_ORDER.map((cid) => {
         const cfg = CROSSING_CONFIGS[cid];
-        const rec = cid === 'endless' || cid === 'daily' ? null : save.records[`${cid}:${selectedMode}`];
         const endRec = cid === 'endless' ? save.endlessBest[selectedMode] : null;
         const dailyRec = cid === 'daily' ? save.dailyBest[`${todayKey}:${selectedMode}`] : null;
-        const badge = rec
-          ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
-          : endRec && endRec.stones > 0
+        const badge =
+          endRec && endRec.stones > 0
             ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
             : dailyRec && dailyRec.stones > 0
               ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones}</span>`
@@ -214,26 +215,13 @@ export function createScreenController(
                 ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
                 : '';
         return `
-          <div class="tobi-crossing-card ${cid === 'endless' ? 'featured' : ''} ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
+          <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
           </div>
         `;
       }).join('');
 
-      const activeCfg = CROSSING_CONFIGS[selectedCrossing];
-      const stagePickerHtml =
-        selectedCrossing !== 'endless' && selectedCrossing !== 'daily'
-          ? `<div class="tobi-row" style="margin:6px 0 12px;">
-              ${[1, 2, 3]
-                .map(
-                  (st) => `
-                <button class="tobi-btn ${selectedStage === st ? 'active' : 'secondary'}" style="padding:8px 16px;font-size:12px;" data-stage="${st}">
-                  Stage ${st} · ${activeCfg.stageStoneCounts[st - 1]} stones
-                </button>`
-                )
-                .join('')}
-             </div>`
-          : '';
+      const stagePickerHtml = '';
 
       const touch = isTouchDevice();
       const chaosBtn = touch
