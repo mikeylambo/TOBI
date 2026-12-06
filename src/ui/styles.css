@@ -467,6 +467,84 @@
   border-color: rgba(255, 255, 255, 0.35);
 }
 
+.tobi-flow-badge.surge {
+  background: linear-gradient(135deg, #eab308, #f59e0b);
+  color: #161b22;
+  box-shadow: 0 0 18px rgba(234, 179, 8, 0.55);
+}
+
+.tobi-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  margin: 4px 0 6px;
+  border-radius: 12px;
+  background: rgba(22, 27, 34, 0.045);
+  border: 1px solid rgba(22, 27, 34, 0.08);
+  text-align: left;
+}
+
+.tobi-rank-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--stone-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tobi-rank-pill strong {
+  color: var(--accent-jade);
+  font-weight: 800;
+}
+
+.tobi-swatch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tobi-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(22, 27, 34, 0.22);
+  background: var(--swatch, #d94832);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.tobi-swatch.active {
+  border-color: var(--stone-ink);
+  transform: scale(1.16);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--stone-ink);
+}
+
+.tobi-swatch.locked {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.tobi-goal-banner {
+  background: rgba(19, 122, 140, 0.12);
+  border: 1px solid rgba(19, 122, 140, 0.28);
+  color: #0f5f70;
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin: -4px 0 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .tobi-hud-right {
   display: flex;
   align-items: center;

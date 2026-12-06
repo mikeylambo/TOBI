@@ -1,4 +1,10 @@
 import { CROSSING_CONFIGS, getDailyDateKey } from '../sim/crossings';
+import {
+  getActiveGoals,
+  getRunnerRank,
+  SCARF_PALETTES,
+  type ScarfPaletteId,
+} from '../sim/goals';
 import { GAME_TITLE } from '../sim/tuning';
 import {
   fetchDailyLeaderboard,
@@ -14,7 +20,7 @@ import type {
   SimEvent,
   StandardSlot,
 } from '../sim/types';
-import type { SaveData, SaveSettings } from '../persistence/saveStore';
+import { getBestOverallStones, type SaveData, type SaveSettings } from '../persistence/saveStore';
 
 export type ScreenName =
   | 'title'
@@ -37,6 +43,7 @@ export interface ScreenCallbacks {
   onTouchUp(pointerId: number): void;
   onUpdateSettings(partial: Partial<SaveSettings>): void;
   onSetPlayerName(name: string): void;
+  onSelectScarf(scarf: ScarfPaletteId): void;
   onUserGesture(): void;
 }
 
@@ -46,6 +53,7 @@ export interface RunSummaryMeta {
   milestones: number;
   score: number;
   maxFlow: number;
+  completedGoalLabels?: string[];
 }
 
 export interface ScreenController {
@@ -262,18 +270,32 @@ export function createScreenController(
 
       const stagePickerHtml = '';
 
+      const bestStones = getBestOverallStones(save);
+      const goalsDone = save.completedGoalIds.length;
+      const rankTitle = getRunnerRank(goalsDone);
+      const nextGoal = getActiveGoals(save.completedGoalIds)[0];
+
+      const scarfSwatchesHtml = SCARF_PALETTES.map((pal) => {
+        const unlocked = pal.isUnlocked(bestStones, goalsDone);
+        const active = save.selectedScarf === pal.id;
+        return `<button class="tobi-swatch ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-scarf="${pal.id}" style="--swatch:${pal.cssColor}" ${unlocked ? '' : 'disabled'} title="${pal.name} (${unlocked ? 'Unlocked' : pal.unlockHint})">${unlocked ? '' : ICON_LOCK_SVG}</button>`;
+      }).join('');
+
+      const rankScarfRowHtml = `
+        <div class="tobi-meta-strip">
+          <div class="tobi-rank-pill"><strong>${rankTitle}</strong> · ${nextGoal ? nextGoal.label : 'All goals complete!'}</div>
+          <div class="tobi-swatch-row" aria-label="Scarf Color">${scarfSwatchesHtml}</div>
+        </div>
+      `;
+
       const touch = isTouchDevice();
       const chaosBtn = touch
-        ? !save.twisterUnlocked
-          ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
-          : ''
+        ? ''
         : save.chaosKeysUnlocked
           ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
                Full Keyboard Mode: ${selectedChaos ? 'ON' : 'OFF'}
              </button>`
-          : !save.twisterUnlocked
-            ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
-            : '';
+          : '';
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
@@ -286,12 +308,13 @@ export function createScreenController(
               </div>
               <button class="tobi-btn secondary" id="btn-menu-howto" style="padding:7px 14px;font-size:11px;">HOW TO</button>
             </div>
-            <div style="font-size:13px;color:#525d68;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
+            <div style="font-size:13px;color:#57606a;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
             <div class="tobi-grid">${crossingCards}</div>
             ${stagePickerHtml}
+            ${rankScarfRowHtml}
             ${chaosBtn}
-            <div class="tobi-row" style="margin-top:12px;">
+            <div class="tobi-row" style="margin-top:10px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
               ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
@@ -299,6 +322,14 @@ export function createScreenController(
           </div>
         </div>
       `;
+
+      root.querySelectorAll<HTMLButtonElement>('[data-scarf]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          callbacks.onUserGesture();
+          callbacks.onSelectScarf(btn.dataset.scarf as ScarfPaletteId);
+          lastRenderedKey = '';
+        });
+      });
 
       root.querySelector('#btn-back-title')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -480,6 +511,11 @@ export function createScreenController(
                <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
              </div>`;
 
+        const goalUnlockHtml =
+          runSummary?.completedGoalLabels && runSummary.completedGoalLabels.length > 0
+            ? `<div class="tobi-goal-banner">GOAL COMPLETE · ${runSummary.completedGoalLabels[0]}</div>`
+            : '';
+
         root.innerHTML = `
           <div class="tobi-overlay" data-screen="results">
             <div class="tobi-card tobi-results-card ${isNewBest ? 'is-pb' : ''}" style="max-width:480px;">
@@ -490,6 +526,7 @@ export function createScreenController(
               <h2 class="tobi-res-heading ${isNewBest ? 'pb-shimmer' : ''}">
                 ${isNewBest ? 'NEW PERSONAL BEST' : 'RUN COMPLETE'}
               </h2>
+              ${goalUnlockHtml}
               <div class="tobi-res-stats">
                 <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:0">
                   <div class="tobi-stat-val" data-count-to="${stones}">${resultsAnimated ? stones.toLocaleString() : '0'}</div>
@@ -727,7 +764,13 @@ export function createScreenController(
           <div class="tobi-stone-icon">
             <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#e5edf2" stroke="#64748b" stroke-width="3"/><text x="24" y="30" text-anchor="middle" font-size="18" font-weight="800" fill="#475569">?</text></svg>
           </div>
-          <div><strong style="font-size:13px;">Mist Stone (?)</strong><div style="font-size:12px;color:#525d68;">Stays veiled until you reach the stone right before it.</div></div>
+          <div><strong style="font-size:13px;">Mist Stone (?)</strong><div style="font-size:12px;color:#57606a;">Stays veiled until you reach the stone right before it.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><rect x="3" y="10" width="42" height="28" rx="14" fill="#f6f1e6" stroke="#d98a1e" stroke-width="2.5"/><circle cx="15" cy="24" r="9" fill="none" stroke="#137a8c" stroke-width="2.5"/><circle cx="33" cy="24" r="9" fill="none" stroke="#d95732" stroke-width="2.5"/></svg>
+          </div>
+          <div><strong style="font-size:13px;">Chord Stone</strong><div style="font-size:12px;color:#57606a;">Tap both left and right symbols together to leap.</div></div>
         </div>
       `;
 
@@ -850,9 +893,18 @@ export function createScreenController(
         } else if (ev.reason === 'wobble_timeout') {
           postSplashTip = 'You can save a wobble — hit the next symbol cleanly before you slip.';
         }
+      } else if (ev.type === 'LANTERN_COLLECT') {
+        calloutText = `LANTERN +${ev.bonus}!`;
+        calloutTimer = 0.85;
+      } else if (ev.type === 'SURGE_START') {
+        calloutText = 'SPIRIT SURGE ×2!';
+        calloutTimer = 1.1;
       } else if (ev.type === 'MILESTONE_GATE') {
         calloutText = `TORII GATE ${ev.gateIndex}!`;
         calloutTimer = 1.1;
+      } else if (ev.type === 'SPLASH' && ev.reason === 'current_swept') {
+        calloutText = 'SWEPT AWAY!';
+        calloutTimer = 0.95;
       } else if (ev.type === 'VICTORY_LAND') {
         calloutText = 'CROSSED!!';
         calloutTimer = 1.2;
@@ -864,7 +916,7 @@ export function createScreenController(
     }
 
     if (screen !== 'playing') {
-      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${save.playerName}|${lbMode}|${lbLoading}|${lbOffline}|${lbSubmitting}|${lbSubmittedRank}|${lbEntries.length}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
+      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${save.selectedScarf}|${save.completedGoalIds.length}|${save.playerName}|${lbMode}|${lbLoading}|${lbOffline}|${lbSubmitting}|${lbSubmittedRank}|${lbEntries.length}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
         lastRenderedKey = key;
         renderStaticScreen(save, state);
@@ -894,25 +946,31 @@ export function createScreenController(
           : null;
 
     let tip = '';
-    let pulseSlot: LogicalSlot | null = null;
+    const pulseSlots = new Set<LogicalSlot>();
     if (state.twisterResumeHoldRequired && curStone) {
       tip = `Hold [${getGlyph(curStone.slot)}] to resume`;
-      pulseSlot = curStone.slot;
+      pulseSlots.add(curStone.slot);
     } else if (postSplashTip && (state.playerState === 'Falling' || state.playerState === 'BankIdle')) {
       tip = postSplashTip;
     } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble && nextStone) {
-      tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] cleanly to recover`;
-      pulseSlot = nextStone.slot;
+      if (nextStone.type === 'chord' && nextStone.chordSlot) {
+        tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] + [${getGlyph(nextStone.chordSlot)}] together`;
+        pulseSlots.add(nextStone.slot);
+        pulseSlots.add(nextStone.chordSlot);
+      } else {
+        tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] cleanly to recover`;
+        pulseSlots.add(nextStone.slot);
+      }
     } else if (state.playerState === 'BankIdle' && nextStone) {
       if (state.mode === 'stride' && !save.onboarding.seenStride) {
         tip = `Left foot, right foot · ${verb} [${getGlyph(nextStone.slot)}]`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       } else if (state.mode === 'twister' && !save.onboarding.seenTwister) {
         tip = `Hold [${getGlyph(nextStone.slot)}] to stay planted, then hold the next stone`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       } else if (!save.onboarding.completedIntro) {
         tip = `${verb} [${getGlyph(nextStone.slot)}] to leap onto the first stone`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       }
     } else if (
       (state.playerState === 'Grounded' || state.playerState === 'Airborne') &&
@@ -920,16 +978,20 @@ export function createScreenController(
     ) {
       if (!save.onboarding.completedIntro && state.stonesCrossed === 1) {
         tip = `Nice! ${verb} [${getGlyph(nextStone.slot)}] to keep your rhythm`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
         tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build Flow`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
+      } else if (nextStone.type === 'chord' && nextStone.chordSlot && !save.onboarding.seenChord) {
+        tip = `Chord Stone — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] + [${getGlyph(nextStone.chordSlot)}] together!`;
+        pulseSlots.add(nextStone.slot);
+        pulseSlots.add(nextStone.chordSlot);
       } else if (nextStone.type === 'echo' && state.mode !== 'twister' && state.echoRemaining > 0 && !save.onboarding.seenEcho) {
         tip = `Echo primed! ${verb} [${getGlyph(nextStone.slot)}] once more to leap!`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       } else if (nextStone.type === 'echo' && state.mode !== 'twister' && !save.onboarding.seenEcho) {
         tip = `Echo Stone (×2) ahead — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] twice to leap onto it`;
-        pulseSlot = nextStone.slot;
+        pulseSlots.add(nextStone.slot);
       } else if (nextStone.type === 'sinker' && !save.onboarding.seenSinker) {
         tip = `Cracked Stone ahead — it sinks if you hesitate, keep moving!`;
       } else if (nextStone.type === 'mist' && !save.onboarding.seenMist) {
@@ -1016,7 +1078,7 @@ export function createScreenController(
       touchDockEl.style.display = showTouchDock ? 'flex' : 'none';
       if (showTouchDock) {
         touchDockEl.querySelectorAll<HTMLButtonElement>('.tobi-pad').forEach((btn) => {
-          btn.classList.toggle('hint-pulse', pulseSlot !== null && btn.dataset.slot === pulseSlot);
+          btn.classList.toggle('hint-pulse', pulseSlots.has(btn.dataset.slot as LogicalSlot));
         });
       }
     }
@@ -1032,8 +1094,9 @@ export function createScreenController(
 
     const flowEl = root.querySelector<HTMLElement>('#hud-flow');
     if (flowEl) {
-      flowEl.style.display = state.flowMultiplier >= 2 ? 'block' : 'none';
-      flowEl.textContent = `×${state.flowMultiplier}`;
+      flowEl.style.display = state.surgeActive || state.flowMultiplier >= 2 ? 'block' : 'none';
+      flowEl.classList.toggle('surge', state.surgeActive);
+      flowEl.textContent = state.surgeActive ? 'SURGE ×2' : `×${state.flowMultiplier}`;
     }
 
     const calloutEl = root.querySelector<HTMLElement>('#hud-callout');

@@ -2,7 +2,7 @@ export type GameMode = 'flow' | 'stride' | 'twister';
 
 export type CrossingId = 'endless' | 'daily' | 'ford' | 'spillway' | 'cloud';
 
-export type StoneType = 'stable' | 'sinker' | 'echo' | 'mist';
+export type StoneType = 'stable' | 'sinker' | 'echo' | 'mist' | 'chord';
 
 export type HandSide = 'left' | 'right';
 
@@ -38,6 +38,8 @@ export interface StoneNode {
   type: StoneType;
   side: HandSide;
   slot: LogicalSlot;
+  chordSlot?: LogicalSlot;
+  hasLantern?: boolean;
   isShortcut: boolean;
   nextIds: number[];
   sinkDuration: number;
@@ -71,12 +73,16 @@ export type SimEvent =
   | { type: 'STEP_LAUNCH'; fromId: number | null; toId: number; isShortcut: boolean; oneLegHop: boolean; flowMultiplier: number }
   | { type: 'LAND'; stoneId: number; stoneType: StoneType; flowMultiplier: number; isShortcut: boolean }
   | { type: 'ECHO_BOUNCE'; stoneId: number }
+  | { type: 'CHORD_PRIME'; stoneId: number; slot: LogicalSlot }
+  | { type: 'LANTERN_COLLECT'; stoneId: number; bonus: number; x: number; y: number; z: number }
+  | { type: 'SURGE_START' }
+  | { type: 'SURGE_END' }
   | { type: 'MILESTONE_GATE'; gateIndex: number; stoneIndex: number; x: number; y: number; z: number }
   | { type: 'STRETCH_START'; backId: number; frontId: number }
   | { type: 'STRETCH_SETTLE'; stoneId: number; settledBack: boolean }
   | { type: 'WOBBLE_START'; stoneId: number; reason: 'wrong_key' | 'mash' | 'tangle'; wrongSlot?: LogicalSlot }
   | { type: 'COMPOSED_SAVE'; stoneId: number }
-  | { type: 'SPLASH'; reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss'; isSky: boolean; x: number; y: number; z: number }
+  | { type: 'SPLASH'; reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss' | 'current_swept'; isSky: boolean; x: number; y: number; z: number }
   | { type: 'CROSSING_CLEAR'; timeSec: number; score: number; dryshod: boolean; maxFlow: number }
   | { type: 'VICTORY_LAND'; x: number; y: number; z: number; dryshod: boolean }
   | { type: 'RESET' };
@@ -110,6 +116,22 @@ export interface GameState {
   wobbleReason: 'wrong_key' | 'mash' | 'tangle' | null;
   sinkElapsed: number;
   echoRemaining: number;
+  chordHalfSlot: LogicalSlot | null;
+  chordTimer: number;
+  currentActive: boolean;
+  currentZ: number;
+  activeLanternStoneId: number | null;
+  lanternTimer: number;
+  lanternDuration: number;
+  lanternsCollected: number;
+  surgeActive: boolean;
+  surgeTimer: number;
+  flow4Streak: number;
+  triggeredSurge: boolean;
+  echoCleared: number;
+  chordCleared: number;
+  cleanStreak: number;
+  maxCleanStreak: number;
   milestonesCleared: number;
   leapTimer: number;
   splashTimer: number;

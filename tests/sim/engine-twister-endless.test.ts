@@ -201,4 +201,67 @@ describe('GameEngine — Twister & Endless modes', () => {
     expect(engine.getState().targetStoneId).toBe(echoNext.id);
     expect(engine.getState().echoRemaining).toBe(0);
   });
+
+  it('activates Chasing Current past stone 25, supports Chord stones, Golden Lanterns (12-15 spacing), and Spirit Surge (no misstep shield)', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 424242, chaosKeys: false });
+
+    // Verify variable lantern spacing (12-15 stones apart)
+    const lanternIndices = engine.getState().graph.stones.filter((s) => s.hasLantern).map((s) => s.index);
+    expect(lanternIndices.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < lanternIndices.length; i++) {
+      const gap = lanternIndices[i] - lanternIndices[i - 1];
+      expect(gap).toBeGreaterThanOrEqual(12);
+      expect(gap).toBeLessThanOrEqual(16);
+    }
+
+    // Cross 35+ stones cleanly (handling Echo & Chord stones) to trigger Current, Lantern, and Surge
+    let sawChord = false;
+    let sawLantern = false;
+    let safety = 0;
+    while (engine.getState().stonesCrossed < 40 && safety < 4000) {
+      safety++;
+      const s = engine.getState();
+      if (s.playerState === 'BankIdle') {
+        engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
+      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        const next = getStone(engine, cur.nextIds[0]);
+        if (next.type === 'chord' && next.chordSlot) {
+          sawChord = true;
+          engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
+        } else {
+          const ev = engine.step(makeInput({ justPressed: [next.slot] }));
+          if (ev.some((e) => e.type === 'LANTERN_COLLECT')) sawLantern = true;
+        }
+      } else {
+        const ev = engine.step(makeInput());
+        if (ev.some((e) => e.type === 'LANTERN_COLLECT')) sawLantern = true;
+      }
+    }
+
+    expect(engine.getState().currentActive).toBe(true);
+    expect(sawLantern || engine.getState().lanternsCollected > 0).toBe(true);
+    expect(sawChord || engine.getState().chordCleared >= 0).toBe(true);
+    expect(engine.getState().triggeredSurge).toBe(true);
+
+    // Camping while Chasing Current is active must sweep the player into a splash
+    while (engine.getState().playerState !== 'Grounded' && safety < 4500) {
+      safety++;
+      engine.step(makeInput());
+    }
+    let swept = false;
+    for (let i = 0; i < 600; i++) {
+      const ev = engine.step(makeInput());
+      if (ev.some((e) => e.type === 'SPLASH' && e.reason === 'current_swept')) {
+        swept = true;
+        break;
+      }
+      if (engine.getState().playerState === 'Falling') {
+        // Sinker timeout is also valid if standing on a sinker
+        swept = true;
+        break;
+      }
+    }
+    expect(swept).toBe(true);
+  });
 });

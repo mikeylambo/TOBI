@@ -66,6 +66,22 @@ function makeInitialState(cfg: EngineConfig): GameState {
     wobbleReason: null,
     sinkElapsed: 0,
     echoRemaining: 0,
+    chordHalfSlot: null,
+    chordTimer: 0,
+    currentActive: false,
+    currentZ: -10,
+    activeLanternStoneId: null,
+    lanternTimer: 0,
+    lanternDuration: 3.2,
+    lanternsCollected: 0,
+    surgeActive: false,
+    surgeTimer: 0,
+    flow4Streak: 0,
+    triggeredSurge: false,
+    echoCleared: 0,
+    chordCleared: 0,
+    cleanStreak: 0,
+    maxCleanStreak: 0,
     milestonesCleared: 0,
     leapTimer: 0,
     splashTimer: 0,
@@ -92,6 +108,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
   let extendedWobble = Boolean(config.extendedWobble);
   let state = makeInitialState(config);
   let stoneMap = new Map<number, StoneNode>(state.graph.stones.map((s) => [s.id, s]));
+  const resolvedLanternIds = new Set<number>();
 
   const rebuildMap = (): void => {
     stoneMap = new Map<number, StoneNode>(state.graph.stones.map((s) => [s.id, s]));
@@ -127,7 +144,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
   };
 
   const triggerSplash = (
-    reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss',
+    reason: 'mash' | 'wobble_timeout' | 'sink_timeout' | 'released_foot' | 'leap_miss' | 'current_swept',
     events: SimEvent[]
   ): void => {
     state.playerState = 'Falling';
@@ -136,6 +153,15 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.dryshod = false;
     state.flowMultiplier = 1;
     state.flowSteps = 0;
+    state.flow4Streak = 0;
+    state.cleanStreak = 0;
+    if (state.surgeActive) {
+      state.surgeActive = false;
+      state.surgeTimer = 0;
+      events.push({ type: 'SURGE_END' });
+    }
+    state.chordHalfSlot = null;
+    state.chordTimer = 0;
     state.bufferedSlot = null;
     state.bufferedFrames = 0;
     events.push({
@@ -162,6 +188,15 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.dryshod = false;
     state.flowMultiplier = 1;
     state.flowSteps = 0;
+    state.flow4Streak = 0;
+    state.cleanStreak = 0;
+    if (state.surgeActive) {
+      state.surgeActive = false;
+      state.surgeTimer = 0;
+      events.push({ type: 'SURGE_END' });
+    }
+    state.chordHalfSlot = null;
+    state.chordTimer = 0;
     events.push({ type: 'WOBBLE_START', stoneId, reason, wrongSlot });
   };
 
@@ -218,15 +253,57 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.playerZ = stone.z;
     state.sinkElapsed = 0;
     state.echoRemaining = 0;
+    state.chordHalfSlot = null;
+    state.chordTimer = 0;
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
+    state.cleanStreak += 1;
+    if (state.cleanStreak > state.maxCleanStreak) state.maxCleanStreak = state.cleanStreak;
+    if (stone.type === 'echo') state.echoCleared += 1;
+    if (stone.type === 'chord') state.chordCleared += 1;
 
+    const surgeMult = state.surgeActive ? 2 : 1;
     const basePts = stone.isShortcut
       ? TUNING.SCORE_SHORTCUT
-      : state.flowMultiplier > 1
-        ? TUNING.SCORE_FLOW_LAND
-        : TUNING.SCORE_LAND;
-    state.score += basePts * state.flowMultiplier;
+      : stone.type === 'chord'
+        ? TUNING.SCORE_FLOW_LAND + 100
+        : state.flowMultiplier > 1
+          ? TUNING.SCORE_FLOW_LAND
+          : TUNING.SCORE_LAND;
+    state.score += basePts * state.flowMultiplier * surgeMult;
     if (stone.isShortcut) state.shortcutCount += 1;
+
+    // Collect Fading Golden Lantern if reached before timer expires
+    if (stone.hasLantern && !resolvedLanternIds.has(stone.id)) {
+      const isLive = state.activeLanternStoneId === stone.id ? state.lanternTimer > 0 : true;
+      resolvedLanternIds.add(stone.id);
+      if (state.activeLanternStoneId === stone.id) {
+        state.activeLanternStoneId = null;
+        state.lanternTimer = 0;
+      }
+      if (isLive) {
+        const bonus = 500 * surgeMult;
+        state.score += bonus;
+        state.lanternsCollected += 1;
+        if (state.flowMultiplier < TUNING.FLOW_MAX_MULTIPLIER) {
+          state.flowMultiplier += 1;
+          state.flowSteps = Math.max(state.flowSteps, (state.flowMultiplier - 1) * TUNING.FLOW_STEPS_PER_TIER);
+          if (state.flowMultiplier > state.maxFlow) state.maxFlow = state.flowMultiplier;
+        }
+        events.push({ type: 'LANTERN_COLLECT', stoneId: stone.id, bonus, x: stone.x, y: stone.y, z: stone.z });
+      }
+    }
+
+    // Spirit Surge: 10 consecutive clean stones at Flow ×4 ignites 8s of 2× score (NO misstep shield)
+    if (state.flowMultiplier >= TUNING.FLOW_MAX_MULTIPLIER && !state.surgeActive) {
+      state.flow4Streak += 1;
+      if (state.flow4Streak >= 10) {
+        state.surgeActive = true;
+        state.surgeTimer = 8.0;
+        state.triggeredSurge = true;
+        state.flow4Streak = 0;
+        events.push({ type: 'SURGE_START' });
+      }
+    }
 
     if (isEndlessMode()) {
       const tier = stone.index >= 75 ? 3 : stone.index >= 50 ? 2 : stone.index >= 25 ? 1 : 0;
@@ -371,13 +448,48 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         }
       }
 
+      // Tick down simultaneous-tap grace window for Chord stones
+      if (state.chordTimer > 0) {
+        state.chordTimer = Math.max(0, state.chordTimer - TUNING.DT);
+        if (state.chordTimer === 0 && pressed.length === 0) {
+          state.chordHalfSlot = null;
+          triggerWobble('wrong_key', events);
+          return;
+        }
+      }
+
       if (pressed.length === 0) return;
+
+      const nexts = getNextStones();
+      const chordTarget = nexts.find((s) => s.type === 'chord' && s.chordSlot);
+      if (chordTarget && chordTarget.chordSlot) {
+        const a = chordTarget.slot;
+        const b = chordTarget.chordSlot;
+        const hasA = pressed.includes(a) || state.chordHalfSlot === a;
+        const hasB = pressed.includes(b) || state.chordHalfSlot === b;
+        const allValid = pressed.every((p) => p === a || p === b);
+
+        if (allValid && hasA && hasB) {
+          state.chordHalfSlot = null;
+          state.chordTimer = 0;
+          launchJump(chordTarget, false, events);
+          return;
+        }
+        if (allValid && pressed.length === 1 && state.chordHalfSlot === null) {
+          state.chordHalfSlot = pressed[0];
+          state.chordTimer = 0.16;
+          events.push({ type: 'CHORD_PRIME', stoneId: chordTarget.id, slot: pressed[0] });
+          return;
+        }
+        triggerWobble(pressed.length >= 2 ? 'mash' : 'wrong_key', events, pressed[0]);
+        return;
+      }
+
       if (pressed.length >= 2) {
         triggerWobble('mash', events, pressed[1]);
         return;
       }
 
-      const nexts = getNextStones();
       const match = nexts.find((s) => s.slot === pressed[0]);
       if (match) {
         attemptStepTo(match, false, events);
@@ -397,13 +509,45 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         }
       }
 
+      if (state.chordTimer > 0) {
+        state.chordTimer = Math.max(0, state.chordTimer - TUNING.DT);
+        if (state.chordTimer === 0) state.chordHalfSlot = null;
+      }
+
       state.wobbleTimer -= TUNING.DT;
+      const nexts = getNextStones();
+      const chordTarget = nexts.find((s) => s.type === 'chord' && s.chordSlot);
+
+      if (chordTarget && chordTarget.chordSlot && pressed.length > 0) {
+        const a = chordTarget.slot;
+        const b = chordTarget.chordSlot;
+        const hasA = pressed.includes(a) || state.chordHalfSlot === a;
+        const hasB = pressed.includes(b) || state.chordHalfSlot === b;
+        const allValid = pressed.every((p) => p === a || p === b);
+        if (allValid && hasA && hasB) {
+          state.chordHalfSlot = null;
+          state.chordTimer = 0;
+          state.savedCount += 1;
+          state.score += TUNING.SCORE_COMPOSED;
+          events.push({ type: 'COMPOSED_SAVE', stoneId: cur?.id ?? 0 });
+          launchJump(chordTarget, true, events);
+          return;
+        }
+        if (allValid && pressed.length === 1 && state.chordHalfSlot === null) {
+          state.chordHalfSlot = pressed[0];
+          state.chordTimer = 0.16;
+          events.push({ type: 'CHORD_PRIME', stoneId: chordTarget.id, slot: pressed[0] });
+          return;
+        }
+        triggerSplash('mash', events);
+        return;
+      }
+
       if (pressed.length >= 2) {
         triggerSplash('mash', events);
         return;
       }
       if (pressed.length === 1) {
-        const nexts = getNextStones();
         const match = nexts.find((s) => s.slot === pressed[0]);
         if (match) {
           state.savedCount += 1;
@@ -662,6 +806,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
   };
 
   const reset = (newSeed?: number): void => {
+    resolvedLanternIds.clear();
     const seedToUse = newSeed ?? state.seed;
     state = makeInitialState({
       crossingId: state.crossingId,
@@ -732,6 +877,55 @@ export function createGameEngine(config: EngineConfig): GameEngine {
 
     if (state.playerState !== 'BankIdle' && !state.twisterResumeHoldRequired) {
       state.elapsedTime += TUNING.DT;
+
+      // 1. Spirit Surge countdown (8s of 2× score — no misstep shield)
+      if (state.surgeActive) {
+        state.surgeTimer = Math.max(0, state.surgeTimer - TUNING.DT);
+        if (state.surgeTimer === 0) {
+          state.surgeActive = false;
+          events.push({ type: 'SURGE_END' });
+        }
+      }
+
+      // 2. Fading Golden Lantern countdown once player is within 5 stones ahead
+      if (state.activeLanternStoneId === null && isEndlessMode()) {
+        const upcoming = state.graph.stones.find(
+          (s) =>
+            s.hasLantern &&
+            !resolvedLanternIds.has(s.id) &&
+            s.index >= state.stonesCrossed &&
+            s.index <= state.stonesCrossed + 4
+        );
+        if (upcoming) {
+          state.activeLanternStoneId = upcoming.id;
+          state.lanternTimer = state.lanternDuration;
+        }
+      } else if (state.activeLanternStoneId !== null) {
+        state.lanternTimer = Math.max(0, state.lanternTimer - TUNING.DT);
+        if (state.lanternTimer === 0) {
+          resolvedLanternIds.add(state.activeLanternStoneId);
+          state.activeLanternStoneId = null;
+        }
+      }
+
+      // 3. Chasing Current (activates after Torii Gate 1 / Stone 25 in Endless & Daily)
+      if (isEndlessMode() && state.stonesCrossed >= 25) {
+        if (!state.currentActive) {
+          state.currentActive = true;
+          state.currentZ = state.playerZ - 7.8;
+        }
+        const currentSpeed =
+          state.altitudeTier >= 3 ? 3.15 : state.altitudeTier >= 2 ? 2.65 : 2.15;
+        state.currentZ += currentSpeed * TUNING.DT;
+        state.currentZ = Math.max(state.currentZ, state.playerZ - 8.5);
+        if (
+          (state.playerState === 'Grounded' || state.playerState === 'Wobbling') &&
+          state.currentZ >= state.playerZ - 0.15
+        ) {
+          triggerSplash('current_swept', events);
+          return events;
+        }
+      }
     }
 
     if (state.mode === 'twister') {

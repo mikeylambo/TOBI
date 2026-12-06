@@ -11,6 +11,7 @@ import {
   createWaterShaderMaterial,
 } from './shaders';
 import { isLeapGap } from '../sim/crossings';
+import { getScarfPalette, type ScarfPaletteId } from '../sim/goals';
 import type {
   CrossingGraph,
   CrossingId,
@@ -22,6 +23,7 @@ import type {
 
 export interface SceneRenderer {
   syncCrossing(graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex?: number): void;
+  setScarfPalette(paletteId: ScarfPaletteId): void;
   render(
     state: Readonly<GameState>,
     events: SimEvent[],
@@ -37,12 +39,16 @@ interface StoneVisual {
   node: StoneNode;
   group: THREE.Group;
   glyphMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  glyphMesh2: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null;
+  lanternOrb: THREE.Group | null;
+  lanternCollected: boolean;
   foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   baseY: number;
   dipOffset: number;
   revealPop: number;
   wasMistVeiled: boolean;
   lastGlyphKey: string;
+  lastGlyphKey2: string;
 }
 
 interface ExpandingRing {
@@ -329,9 +335,44 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const vfxGroup = new THREE.Group();
   scene.add(vfxGroup);
 
+  // Sweeping Chasing Current wave (activates after Stone 25 in Endless & Daily)
+  const chasingWaveGroup = new THREE.Group();
+  const waveCrestMat = new THREE.MeshStandardMaterial({
+    color: 0xe6fbff,
+    roughness: 0.35,
+    transparent: true,
+    opacity: 0.9,
+    flatShading: true,
+  });
+  const waveBodyMat = new THREE.MeshBasicMaterial({
+    color: 0x2ec4d6,
+    transparent: true,
+    opacity: 0.48,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const waveSheet = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 1.35), waveBodyMat);
+  waveSheet.position.set(0, 0.25, 0);
+  chasingWaveGroup.add(waveSheet);
+  for (let i = 0; i < 11; i++) {
+    const crest = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 + (i % 3) * 0.14, 0), waveCrestMat);
+    crest.scale.set(1.35, 0.72, 1.15);
+    crest.position.set(-4.5 + i * 0.9, 0.28 + (i % 2) * 0.12, (i % 3) * 0.14);
+    chasingWaveGroup.add(crest);
+  }
+  chasingWaveGroup.visible = false;
+  scene.add(chasingWaveGroup);
+
+  let activeTrailHex = 0x7ce8f5;
   const runner = createRunnerMesh();
   runner.loadCustomGlb('./models/tobi-runner.glb');
   scene.add(runner.root);
+
+  const setScarfPalette = (paletteId: ScarfPaletteId): void => {
+    const pal = getScarfPalette(paletteId);
+    activeTrailHex = pal.trailHex;
+    runner.setScarfColor(pal.scarfHex);
+  };
 
   // Procedural Limestone PBR materials
   const stoneTex = createLimestoneTextures();
@@ -831,11 +872,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
             ? mistMat
             : stableMat;
 
+    const isChord = node.type === 'chord' && Boolean(node.chordSlot);
+    const slabScaleX = isChord ? 1.52 : 1.0;
+
     // Beveled top cap + sculpted stone body
     const topCap = new THREE.Mesh(
       new THREE.CylinderGeometry(node.radius * 0.96, node.radius * 1.02, 0.08, segments),
       mat
     );
+    topCap.scale.x = slabScaleX;
     topCap.position.y = -0.04;
     topCap.castShadow = true;
     topCap.receiveShadow = true;
@@ -845,6 +890,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       new THREE.CylinderGeometry(node.radius * 1.02, node.radius * 0.9, height - 0.08, segments),
       mat
     );
+    baseMesh.scale.x = slabScaleX;
     baseMesh.position.y = -0.08 - (height - 0.08) * 0.5;
     baseMesh.castShadow = true;
     baseMesh.receiveShadow = true;
@@ -855,6 +901,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       new THREE.CylinderGeometry(node.radius * 1.04, node.radius * 1.09, 0.13, segments),
       currentCrossingId === 'cloud' || node.y > 4 ? lanternGlowMat : wetCollarMat
     );
+    wetCollar.scale.x = slabScaleX;
     wetCollar.position.y = -height + 0.05;
     group.add(wetCollar);
 
@@ -870,6 +917,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         depthWrite: false,
       });
       foamRing = new THREE.Mesh(fGeo, fMat);
+      foamRing.scale.x = slabScaleX;
       foamRing.position.y = -0.26;
       group.add(foamRing);
     }
@@ -947,8 +995,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Top glyph decal — rotated +PI around Y so glyphs face right-side-up toward the camera
-    const glyphGeo = new THREE.PlaneGeometry(node.radius * 1.48, node.radius * 1.48);
+    // Fading Golden Lantern hovering above bonus lantern stones
+    let lanternOrb: THREE.Group | null = null;
+    if (node.hasLantern) {
+      lanternOrb = new THREE.Group();
+      const lBody = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.34, 8), lanternGlowMat);
+      const lCapTop = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 8), toriiCapMat);
+      lCapTop.position.y = 0.19;
+      const lCapBot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.05, 8), toriiCapMat);
+      lCapBot.position.y = -0.19;
+      const lHalo = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.31, 16), shortcutRingMat);
+      lHalo.rotation.x = -Math.PI / 2;
+      lHalo.position.y = -0.35;
+      lanternOrb.add(lBody, lCapTop, lCapBot, lHalo);
+      lanternOrb.position.set(0, 1.15, 0);
+      group.add(lanternOrb);
+    }
+
+    // Top glyph decal(s) — rotated +PI around Y so glyphs face right-side-up toward the camera
+    const glyphSize = isChord ? node.radius * 1.06 : node.radius * 1.48;
+    const glyphGeo = new THREE.PlaneGeometry(glyphSize, glyphSize);
     glyphGeo.rotateX(-Math.PI / 2);
     glyphGeo.rotateY(Math.PI);
     const glyphMat = new THREE.MeshBasicMaterial({
@@ -957,20 +1023,44 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       depthWrite: false,
     });
     const glyphMesh = new THREE.Mesh(glyphGeo, glyphMat);
-    glyphMesh.position.y = 0.035;
+    glyphMesh.position.set(isChord ? 0.42 : 0, 0.035, 0);
     group.add(glyphMesh);
+
+    let glyphMesh2: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+    if (isChord) {
+      const glyphGeo2 = new THREE.PlaneGeometry(glyphSize, glyphSize);
+      glyphGeo2.rotateX(-Math.PI / 2);
+      glyphGeo2.rotateY(Math.PI);
+      const glyphMat2 = new THREE.MeshBasicMaterial({
+        map: getGlyphTexture('?', 'right'),
+        transparent: true,
+        depthWrite: false,
+      });
+      glyphMesh2 = new THREE.Mesh(glyphGeo2, glyphMat2);
+      glyphMesh2.position.set(-0.42, 0.035, 0);
+      group.add(glyphMesh2);
+
+      // Subtle golden bridge bar linking the twin Chord glyphs
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.06), shortcutRingMat);
+      bridge.position.set(0, 0.03, 0);
+      group.add(bridge);
+    }
 
     stonesGroup.add(group);
     return {
       node,
       group,
       glyphMesh,
+      glyphMesh2,
+      lanternOrb,
+      lanternCollected: false,
       foamRing,
       baseY: node.y,
       dipOffset: 0,
       revealPop: 0,
       wasMistVeiled: node.type === 'mist',
       lastGlyphKey: '',
+      lastGlyphKey2: '',
     };
   };
 
@@ -1013,6 +1103,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     currentPbStoneIndex = pbStoneIndex;
     for (const sv of stoneVisuals.values()) {
       sv.glyphMesh.material.dispose();
+      sv.glyphMesh2?.material.dispose();
       sv.foamRing?.material.dispose();
     }
     for (const mg of milestoneGates) {
@@ -1168,6 +1259,20 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           sv.dipOffset = -0.16;
           spawnRing(sv.node.x, sv.node.y, sv.node.z, 0x8b5cf6, 2.3, 0.45);
         }
+      } else if (ev.type === 'CHORD_PRIME') {
+        const sv = stoneVisuals.get(ev.stoneId);
+        if (sv) spawnRing(sv.node.x, sv.node.y + 0.04, sv.node.z, 0xffd166, 2.1, 0.35);
+      } else if (ev.type === 'LANTERN_COLLECT') {
+        const sv = stoneVisuals.get(ev.stoneId);
+        if (sv) {
+          sv.lanternCollected = true;
+          if (sv.lanternOrb) sv.lanternOrb.visible = false;
+        }
+        spawnRing(ev.x, ev.y + 0.3, ev.z, 0xffd166, 3.0, 0.55);
+        spawnRing(ev.x, ev.y + 0.5, ev.z, 0xffffff, 2.0, 0.42);
+      } else if (ev.type === 'SURGE_START') {
+        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
+        spawnRing(state.playerX, state.playerY + 0.2, state.playerZ, 0xffe066, 3.6, 0.65);
       } else if (ev.type === 'MILESTONE_GATE') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
         spawnVictoryCelebration(ev.x, ev.y + 0.4, ev.z, true);
@@ -1245,9 +1350,38 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         sv.glyphMesh.scale.set(1, 1, 1);
       }
 
+      // Update Fading Golden Lantern hover & countdown fade
+      if (sv.lanternOrb) {
+        const isActiveL = state.activeLanternStoneId === sv.node.id;
+        const alreadyPassed = sv.lanternCollected || sv.node.index < state.stonesCrossed || (isActiveL && state.lanternTimer <= 0);
+        if (alreadyPassed) {
+          sv.lanternOrb.visible = false;
+        } else {
+          sv.lanternOrb.visible = true;
+          const frac = isActiveL ? Math.max(0.15, state.lanternTimer / state.lanternDuration) : 1;
+          const bobSpeed = isActiveL ? 7.5 : 3.0;
+          sv.lanternOrb.position.y = 1.12 + Math.sin(elapsedRenderTime * bobSpeed + sv.node.id) * 0.12;
+          sv.lanternOrb.rotation.y = elapsedRenderTime * 1.4;
+          sv.lanternOrb.scale.setScalar(0.55 + frac * 0.45);
+        }
+      }
+
       const label = isMistVeiled ? '?' : getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
-      if (isMistVeiled) {
+      if (sv.glyphMesh2 && sv.node.chordSlot) {
+        // Twin Chord Stone: left slot in teal, right slot in coral (or gold when primed!)
+        const leftPrimed = isNextStone && state.chordHalfSlot === sv.node.slot;
+        const rightPrimed = isNextStone && state.chordHalfSlot === sv.node.chordSlot;
+        accent = leftPrimed ? 'shortcut' : 'left';
+        const label2 = getGlyph(sv.node.chordSlot);
+        const accent2: GlyphAccent = rightPrimed ? 'shortcut' : 'right';
+        const key2 = `${label2}|${accent2}`;
+        if (sv.lastGlyphKey2 !== key2) {
+          sv.glyphMesh2.material.map = getGlyphTexture(label2, accent2);
+          sv.glyphMesh2.material.needsUpdate = true;
+          sv.lastGlyphKey2 = key2;
+        }
+      } else if (isMistVeiled) {
         accent = 'mist';
       } else if (
         sv.node.type === 'echo' &&
@@ -1373,18 +1507,28 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     // Update runner
     runner.update(state, stonesById, dt);
 
-    // Glowing lantern mote trail in Cloud Gorge / high sky altitude or during Flow ×3+
+    // Update sweeping Chasing Current wave behind runner (Stone 25+)
+    chasingWaveGroup.visible = state.currentActive && state.playerState !== 'BankIdle';
+    if (chasingWaveGroup.visible) {
+      chasingWaveGroup.position.set(0, Math.max(0, state.playerY - 0.18), state.currentZ);
+      for (let i = 1; i < chasingWaveGroup.children.length; i++) {
+        chasingWaveGroup.children[i].position.y =
+          0.26 + Math.sin(elapsedRenderTime * 6.5 + i * 0.9) * 0.14;
+      }
+    }
+
+    // Glowing lantern mote trail in Cloud Gorge, Spirit Surge, or during Flow ×3+
     const inSky = currentCrossingId === 'cloud' || state.playerY > 4.5;
     if (
       !reducedMotion &&
-      (inSky || state.flowMultiplier >= 3) &&
+      (inSky || state.surgeActive || state.flowMultiplier >= 3) &&
       (state.playerState === 'Airborne' || state.playerState === 'Grounded' || state.playerState === 'Cleared')
     ) {
       lanternTrailTimer += dt;
-      const emitInterval = state.flowMultiplier >= 4 ? 0.045 : 0.075;
+      const emitInterval = state.surgeActive ? 0.032 : state.flowMultiplier >= 4 ? 0.045 : 0.075;
       if (lanternTrailTimer >= emitInterval) {
         lanternTrailTimer = 0;
-        const glowColor = inSky ? 0xffd573 : 0x7ce8f5;
+        const glowColor = state.surgeActive ? 0xffe066 : inSky ? 0xffd573 : activeTrailHex;
         const m = new THREE.Mesh(
           sharedParticleGeo,
           new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.9 })
@@ -1508,6 +1652,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
   return {
     syncCrossing,
+    setScarfPalette,
     render,
     resize,
     dispose: () => {
