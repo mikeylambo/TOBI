@@ -59,6 +59,7 @@ interface SplashParticle {
   vz: number;
   age: number;
   maxAge: number;
+  sharedMat?: boolean;
 }
 
 interface AmbientPetal {
@@ -424,6 +425,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffdd88 });
 
   const stoneVisuals = new Map<number, StoneVisual>();
+  const milestoneGates: Array<{ z: number; mats: THREE.MeshStandardMaterial[] }> = [];
   const rings: ExpandingRing[] = [];
   const particles: SplashParticle[] = [];
 
@@ -439,6 +441,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
   const sharedParticleGeo = new THREE.DodecahedronGeometry(0.13, 0);
   const sharedSkyParticleGeo = new THREE.DodecahedronGeometry(0.22, 0);
+  const splashWaterMat = new THREE.MeshStandardMaterial({ color: 0xe4fbff, roughness: 0.45 });
+  const splashSkyMat = new THREE.MeshStandardMaterial({ color: 0xfff8ef, roughness: 0.45 });
 
   const clearGroup = (g: THREE.Group, disposeChildren = false): void => {
     while (g.children.length > 0) {
@@ -479,35 +483,46 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     parent.add(tree);
   };
 
-  const addToriiGate = (parent: THREE.Group, x: number, y: number, z: number): void => {
+  const addToriiGate = (parent: THREE.Group, x: number, y: number, z: number, fadeableWorldZ?: number): void => {
     const gate = new THREE.Group();
     gate.position.set(x, y, z);
 
-    for (const px of [-1.45, 1.45]) {
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 3.2, 8), toriiMat);
-      pillar.position.set(px, 1.6, 0);
+    const gToriiMat = fadeableWorldZ !== undefined ? toriiMat.clone() : toriiMat;
+    const gCapMat = fadeableWorldZ !== undefined ? toriiCapMat.clone() : toriiCapMat;
+    if (fadeableWorldZ !== undefined) {
+      gToriiMat.transparent = true;
+      gCapMat.transparent = true;
+      milestoneGates.push({ z: fadeableWorldZ, mats: [gToriiMat, gCapMat] });
+    }
+
+    const pillarSpan = fadeableWorldZ !== undefined ? 2.25 : 1.45;
+    const pillarH = fadeableWorldZ !== undefined ? 4.2 : 3.2;
+
+    for (const px of [-pillarSpan, pillarSpan]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, pillarH, 8), gToriiMat);
+      pillar.position.set(px, pillarH * 0.5, 0);
       pillar.castShadow = true;
       gate.add(pillar);
 
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.35, 8), toriiCapMat);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.35, 8), gCapMat);
       base.position.set(px, 0.18, 0);
       gate.add(base);
     }
 
     // Lower crossbeam (nuki)
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.22), toriiMat);
-    lower.position.set(0, 2.55, 0);
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(pillarSpan * 2 + 1.0, 0.18, 0.22), gToriiMat);
+    lower.position.set(0, pillarH - 0.65, 0);
     lower.castShadow = true;
     gate.add(lower);
 
     // Upper curved lintel (kasagi)
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.26, 0.32), toriiMat);
-    upper.position.set(0, 3.15, 0);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(pillarSpan * 2 + 1.6, 0.26, 0.32), gToriiMat);
+    upper.position.set(0, pillarH - 0.05, 0);
     upper.castShadow = true;
     gate.add(upper);
 
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.12, 0.38), toriiCapMat);
-    cap.position.set(0, 3.32, 0);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(pillarSpan * 2 + 1.8, 0.12, 0.38), gCapMat);
+    cap.position.set(0, pillarH + 0.12, 0);
     gate.add(cap);
 
     parent.add(gate);
@@ -867,7 +882,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     // Torii Milestone Gate straddling every 25th stone in Endless Ascent / Daily River!
     if ((currentCrossingId === 'endless' || currentCrossingId === 'daily') && (node.index + 1) % 25 === 0) {
-      addToriiGate(group, 0, 0.02, 0.25);
+      addToriiGate(group, -node.x, 0.02, 0.25, node.z + 0.25);
     }
 
     // Glowing 3D Personal Best Flag planted beside the PB stone!
@@ -975,6 +990,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       sv.glyphMesh.material.dispose();
       sv.foamRing?.material.dispose();
     }
+    for (const mg of milestoneGates) {
+      for (const m of mg.mats) m.dispose();
+    }
+    milestoneGates.length = 0;
     clearGroup(stonesGroup, true);
     stoneVisuals.clear();
     syncedStoneCount = graph.stones.length;
@@ -1006,7 +1025,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     spawnRing(x, y - 0.02, z, isSky ? 0xffdfb0 : 0x7ce8f5, isSky ? 4.6 : 4.4, 1.05);
 
     const count = isSky ? 20 : 32;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
+    const mat = isSky ? splashSkyMat : splashWaterMat;
     const geo = isSky ? sharedSkyParticleGeo : sharedParticleGeo;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.35;
@@ -1027,6 +1046,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         vz: Math.sin(ang) * spd,
         age: 0,
         maxAge: 0.72 + Math.random() * 0.42,
+        sharedMat: true,
       });
     }
   };
@@ -1278,6 +1298,17 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
+    // Smoothly fade Torii Milestone Gates to translucent when runner is near so stones behind are 100% readable
+    for (const mg of milestoneGates) {
+      const dz = mg.z - state.playerZ;
+      const inSightline = dz > -2.5 && dz < 8.5;
+      const targetOp = inSightline ? 0.16 : 1.0;
+      for (const m of mg.mats) {
+        m.opacity += (targetOp - m.opacity) * Math.min(1, dt * 8);
+        m.depthWrite = m.opacity > 0.7;
+      }
+    }
+
     // Drift ambient sakura petals / sunlight motes lazily across the river
     for (const p of petals) {
       const t = elapsedRenderTime * p.speed + p.phase;
@@ -1371,7 +1402,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       p.age += dt;
       if (p.age >= p.maxAge) {
         vfxGroup.remove(p.mesh);
-        if (!Array.isArray(p.mesh.material)) {
+        if (!p.sharedMat && !Array.isArray(p.mesh.material)) {
           p.mesh.material.dispose();
         }
         particles.splice(i, 1);

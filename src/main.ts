@@ -30,11 +30,21 @@ const parseCrossing = (v: string | null): CrossingId =>
     ? v
     : 'endless';
 
+const freshEndlessSeed = (): number => Math.floor(Math.random() * 900_000_000) + 100_000;
+
+const resolveSeed = (crossingId: CrossingId, seedOverride?: number): number => {
+  if (seedOverride !== undefined) return seedOverride;
+  if (crossingId === 'daily') return getDailySeed();
+  if (crossingId === 'endless') return freshEndlessSeed();
+  return CROSSING_CONFIGS[crossingId].defaultSeed;
+};
+
 const initialMode = parseMode(params.get('mode'));
 const initialCrossing = parseCrossing(params.get('crossing'));
 const initialStage = Math.max(1, Math.min(3, Number(params.get('stage')) || 1));
 const initialChaos = params.get('chaos') === '1';
-const initialSeed = Number(params.get('seed')) || CROSSING_CONFIGS[initialCrossing].defaultSeed;
+const explicitSeedParam = params.get('seed') ? Number(params.get('seed')) : undefined;
+const initialSeed = resolveSeed(initialCrossing, explicitSeedParam);
 
 const inputManager = createInputManager({
   chaosKeys: initialChaos,
@@ -82,9 +92,7 @@ const startRun = (
   chaosKeys: boolean,
   seedOverride?: number
 ): void => {
-  const seed =
-    seedOverride ??
-    (crossingId === 'daily' ? getDailySeed() : CROSSING_CONFIGS[crossingId].defaultSeed);
+  const seed = resolveSeed(crossingId, seedOverride);
   runStartPbStones = getPbStoneFor(crossingId, mode);
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
@@ -105,8 +113,8 @@ const startRun = (
 
 const advanceToNextStage = (): void => {
   const s = engine.getState();
-  if (s.crossingId === 'endless') {
-    startRun(s.mode, s.crossingId, 1, s.chaosKeys, s.seed);
+  if (s.crossingId === 'endless' || s.crossingId === 'daily') {
+    startRun(s.mode, s.crossingId, 1, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
     return;
   }
   if (s.stage < 3) {
@@ -121,7 +129,7 @@ const screenController = createScreenController(uiRoot, {
   onStartRun: (mode, crossingId, stage, chaosKeys) => startRun(mode, crossingId, stage, chaosKeys),
   onRetry: () => {
     const s = engine.getState();
-    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
+    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
   },
   onNextStage: () => advanceToNextStage(),
   onPause: () => {
@@ -305,12 +313,12 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     } else if (frame.retryPressed) {
       screenController.clearDisconnectBanner();
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
     }
   } else if (screen === 'results') {
     if (frame.retryPressed) {
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
     } else if (frame.confirmPressed) {
       advanceToNextStage();
     }
@@ -396,7 +404,7 @@ const loop = (now: number): void => {
     accumulator -= TUNING.DT;
   }
 
-  audio.updatePulse(engine.getState(), rawDt);
+  audio.updatePulse(engine.getState(), rawDt, screenController.getScreen() !== 'playing');
 
   renderer.render(
     engine.getState(),
