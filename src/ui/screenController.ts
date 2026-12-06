@@ -445,20 +445,67 @@ export function createScreenController(
             </div>`
           : '';
 
+        const biomeName =
+          stones >= 75
+            ? 'Twilight Summit'
+            : stones >= 50
+              ? 'Cloud Gorge'
+              : stones >= 25
+                ? 'Golden Rapids'
+                : 'Sunlit River';
+        const biomeColor =
+          stones >= 75
+            ? '#7c3aed'
+            : stones >= 50
+              ? '#e06238'
+              : stones >= 25
+                ? '#d97706'
+                : '#137a8c';
+        const nextGateIn = 25 - (stones % 25);
+        const gatePct = Math.round(((stones % 25) / 25) * 100);
+        const milestoneBarHtml = !save.twisterUnlocked && stones < 100
+          ? `<div class="tobi-res-goal">
+               <div class="tobi-res-goal-row">
+                 <span>Next Torii Gate in <strong>${nextGateIn}</strong></span>
+                 <span>Twister ${Math.min(100, stones)}/100</span>
+               </div>
+               <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
+             </div>`
+          : `<div class="tobi-res-goal">
+               <div class="tobi-res-goal-row">
+                 <span>Next Torii Gate in <strong>${nextGateIn}</strong> stones</span>
+                 <span>Max Flow <strong>×${maxFlow}</strong></span>
+               </div>
+               <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
+             </div>`;
+
         root.innerHTML = `
           <div class="tobi-overlay" data-screen="results">
-            <div class="tobi-card" style="max-width:480px;">
-              <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</div>
-              <h2 style="margin:0 0 10px;font-size:26px;font-weight:900;">
-                ${isNewBest ? 'NEW PERSONAL BEST!' : 'RUN COMPLETE'}
-              </h2>
-              <div class="tobi-row" style="gap:8px;margin-bottom:12px;">
-                <div class="tobi-pill">${stones} STONES</div>
-                <div class="tobi-pill">⛩️ ×${milestones}</div>
-                <div class="tobi-pill">${score.toLocaleString()} PTS</div>
+            <div class="tobi-card tobi-results-card ${isNewBest ? 'is-pb' : ''}" style="max-width:480px;">
+              <div class="tobi-res-top-badges">
+                <span class="tobi-badge" style="background:${biomeColor}">${biomeName}</span>
+                <span class="tobi-tagline" style="margin:0;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</span>
               </div>
+              <h2 class="tobi-res-heading ${isNewBest ? 'pb-shimmer' : ''}">
+                ${isNewBest ? '★ NEW PERSONAL BEST! ★' : 'RUN COMPLETE'}
+              </h2>
+              <div class="tobi-res-stats">
+                <div class="tobi-stat-tile" style="--stagger:0">
+                  <div class="tobi-stat-val" data-count-to="${stones}">0</div>
+                  <div class="tobi-stat-lbl">STONES</div>
+                </div>
+                <div class="tobi-stat-tile" style="--stagger:1">
+                  <div class="tobi-stat-val">⛩️ ×${milestones}</div>
+                  <div class="tobi-stat-lbl">TORII GATES</div>
+                </div>
+                <div class="tobi-stat-tile" style="--stagger:2">
+                  <div class="tobi-stat-val" data-count-to="${score}">0</div>
+                  <div class="tobi-stat-lbl">SCORE</div>
+                </div>
+              </div>
+              ${milestoneBarHtml}
               ${dailyBoardHtml}
-              <div class="tobi-row">
+              <div class="tobi-row" style="margin-top:10px;">
                 <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
                 <button class="tobi-btn secondary" id="btn-share-res">SHARE</button>
                 <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
@@ -466,6 +513,24 @@ export function createScreenController(
             </div>
           </div>
         `;
+
+        // Smooth ease-out count-up animation for Stones & Score tiles
+        root.querySelectorAll<HTMLElement>('[data-count-to]').forEach((el) => {
+          const target = Number(el.dataset.countTo) || 0;
+          if (target <= 0 || save.settings.reducedMotion) {
+            el.textContent = target.toLocaleString();
+            return;
+          }
+          const startTs = performance.now();
+          const dur = 520;
+          const tick = (now: number) => {
+            const p = Math.min(1, (now - startTs) / dur);
+            const eased = 1 - Math.pow(1 - p, 3);
+            el.textContent = Math.round(target * eased).toLocaleString();
+            if (p < 1) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
         root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
         root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
         root.querySelector('#btn-share-res')?.addEventListener('click', (e) => {
