@@ -47,7 +47,7 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   endless: {
     id: 'endless',
     name: 'Endless Ascent',
-    subtitle: 'Sunlit River → Golden Rapids → Cloud Gorge → Summit',
+    subtitle: 'River to sky · How far can you go?',
     stages: 1,
     stageStoneCounts: [36, 36, 36],
     stoneCount: 36,
@@ -61,7 +61,7 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   daily: {
     id: 'daily',
     name: 'Daily River',
-    subtitle: 'Same seeded river for everyone today · Chase your best',
+    subtitle: 'One shared crossing each day',
     stages: 1,
     stageStoneCounts: [36, 36, 36],
     stoneCount: 36,
@@ -75,7 +75,7 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   ford: {
     id: 'ford',
     name: 'Calm Ford',
-    subtitle: 'Sunlit river practice · Stable & Sinker stones',
+    subtitle: 'Still water · 3 stages',
     stages: 3,
     stageStoneCounts: [25, 35, 45],
     stoneCount: 25,
@@ -89,7 +89,7 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   spillway: {
     id: 'spillway',
     name: 'Golden Rapids',
-    subtitle: 'Swift current · Sinkers, Echo (×2) & Mist stones',
+    subtitle: 'Swift current · 3 stages',
     stages: 3,
     stageStoneCounts: [30, 40, 50],
     stoneCount: 30,
@@ -103,7 +103,7 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   cloud: {
     id: 'cloud',
     name: 'Cloud Crossing',
-    subtitle: 'Floating sky-stones · High-altitude gorge',
+    subtitle: 'Sky-borne stones · 3 stages',
     stages: 3,
     stageStoneCounts: [32, 42, 54],
     stoneCount: 32,

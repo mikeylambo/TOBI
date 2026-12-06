@@ -60,9 +60,9 @@ export interface ScreenController {
 }
 
 const MODE_LABELS: Record<GameMode, { title: string; desc: string }> = {
-  flow: { title: 'Flow', desc: 'Tap & cadence momentum' },
-  stride: { title: 'Stride', desc: 'Left hand = Left foot · Right hand = Right foot' },
-  twister: { title: 'Twister', desc: 'Hold to stay planted · Stretch to next stone' },
+  flow: { title: 'Flow', desc: 'Find your cadence and build momentum across the stones.' },
+  stride: { title: 'Stride', desc: 'Left foot, right foot. Pure focus and balance.' },
+  twister: { title: 'Twister', desc: 'Hold your footing as you stretch from stone to stone.' },
 };
 
 const CROSSING_ORDER: CrossingId[] = ['endless', 'daily', 'ford', 'spillway', 'cloud'];
@@ -155,12 +155,11 @@ export function createScreenController(
               ${WORDMARK_EMBLEM_SVG}
               <h1 class="tobi-wordmark-text">${GAME_TITLE}</h1>
             </div>
-            <div class="tobi-jp-tag">飛び石 · READ AHEAD · STAY COMPOSED · KEEP DRY</div>
+            <div class="tobi-jp-tag">飛び石 · CROSS THE CURRENT</div>
           </div>
           <div class="tobi-hero-dock">
             <p class="tobi-hero-caption">
-              Three tactile stepping-stone modes across sunlit rivers &amp; floating sky-stones.<br/>
-              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) · Gamepad · Mobile Touch
+              Step in rhythm. Keep your balance. Reach the sky.
             </p>
             <div class="tobi-row" style="margin:4px 0 0;">
               <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
@@ -240,14 +239,16 @@ export function createScreenController(
 
       const touch = isTouchDevice();
       const chaosBtn = touch
-        ? ''
+        ? !save.twisterUnlocked
+          ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
+          : ''
         : save.chaosKeysUnlocked
           ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
-               Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
+               Full Keyboard Mode: ${selectedChaos ? 'ON' : 'OFF'}
              </button>`
-          : `<div style="font-size:12px;color:#525d68;margin-bottom:8px;">
-               Reach 30 stones to unlock <strong>Chaos Keys</strong> · Reach 100 stones to unlock <strong>Twister</strong>
-             </div>`;
+          : !save.twisterUnlocked
+            ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
+            : '';
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
@@ -436,40 +437,45 @@ export function createScreenController(
 
     if (screen === 'settings') {
       const s = save.settings;
+      const touch = isTouchDevice();
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="settings">
           <div class="tobi-card" style="max-width:480px;text-align:left;">
-            <h2 style="margin:0 0 14px;text-align:center;font-weight:900;">SETTINGS</h2>
+            <h2 class="tobi-card-title" style="margin:0 0 14px;text-align:center;">SETTINGS</h2>
             <div class="tobi-setting-row">
               <span>Master Volume</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" id="set-master-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>SFX Volume</span>
+              <span>Sound Effects</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" id="set-sfx-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>Ambient Music Volume</span>
+              <span>Music</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" id="set-music-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>Reduced Motion</span>
+              <span>Reduce Motion</span>
               <button class="tobi-btn secondary" id="set-motion">${s.reducedMotion ? 'ON' : 'OFF'}</button>
             </div>
             <div class="tobi-setting-row">
-              <span>Extended Wobble Assist (+40%)</span>
+              <span>Generous Recovery</span>
               <button class="tobi-btn secondary" id="set-wobble">${s.extendedWobble ? 'ON' : 'OFF'}</button>
             </div>
-            <div class="tobi-setting-row">
-              <span>Gamepad Haptics</span>
-              <button class="tobi-btn secondary" id="set-haptics">${s.hapticsEnabled ? 'ON' : 'OFF'}</button>
-            </div>
-            <div class="tobi-setting-row">
-              <span>Gamepad Left-Hand Layout</span>
-              <button class="tobi-btn secondary" id="set-gplayout">${s.gamepadLeftLayout === 'dpad' ? 'D-Pad 4' : 'LB/LT + D-Pad L/R'}</button>
-            </div>
+            ${
+              !touch
+                ? `<div class="tobi-setting-row">
+                    <span>Controller Vibration</span>
+                    <button class="tobi-btn secondary" id="set-haptics">${s.hapticsEnabled ? 'ON' : 'OFF'}</button>
+                  </div>
+                  <div class="tobi-setting-row">
+                    <span>Left-Hand Mapping</span>
+                    <button class="tobi-btn secondary" id="set-gplayout">${s.gamepadLeftLayout === 'dpad' ? 'D-Pad' : 'LB/LT + D-Pad'}</button>
+                  </div>`
+                : ''
+            }
             <div class="tobi-row" style="margin-top:18px;">
-              <button class="tobi-btn" id="btn-back-hub">DONE</button>
+              <button class="tobi-btn primary-glow" id="btn-back-hub">DONE</button>
             </div>
           </div>
         </div>
@@ -508,27 +514,27 @@ export function createScreenController(
     if (screen === 'howto') {
       const touch = isTouchDevice();
       const ctrlText = touch
-        ? 'Use the <strong>Left Thumb Pad (◀ ▼ ▲ ▶)</strong> and <strong>Right Thumb Pad (A B X Y)</strong> to match the glyph on the next stone.'
-        : 'Press <strong>A S D F</strong> (Left Hand) and <strong>J K L ;</strong> (Right Hand)—or plug in any Gamepad (<strong>D-Pad + ABXY</strong>)—to match the next stone.';
+        ? 'Tap the <strong>Left Pad (◀ ▼ ▲ ▶)</strong> and <strong>Right Pad (A B X Y)</strong> to match the symbol on the next stone.'
+        : 'Press <strong>A S D F</strong> (Left) and <strong>J K L ;</strong> (Right)—or use a controller (<strong>D-Pad + ABXY</strong>)—to match the next stone.';
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="howto">
-          <div class="tobi-card" style="max-width:520px;text-align:left;">
+          <div class="tobi-card" style="max-width:500px;text-align:left;">
             <h2 class="tobi-card-title" style="text-align:center;margin-bottom:12px;">HOW TO PLAY</h2>
             <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:13px;color:#137a8c;text-transform:uppercase;letter-spacing:0.08em;">Controls</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:3px;">${ctrlText}</div>
+              <div style="font-size:12px;color:#137a8c;text-transform:uppercase;letter-spacing:0.1em;">Controls</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">${ctrlText}</div>
             </div>
             <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:13px;color:#e06238;text-transform:uppercase;letter-spacing:0.08em;">Composure Rule</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:3px;">Wrong press = <strong>Wobble</strong>. Don't mash! Pause a beat and press the true glyph cleanly to save your run.</div>
+              <div style="font-size:12px;color:#e06238;text-transform:uppercase;letter-spacing:0.1em;">Keep Your Balance</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">A misstep makes you wobble. Don't mash—pause a beat and hit the right symbol cleanly to recover.</div>
             </div>
             <div class="tobi-setting-row" style="display:block;">
-              <div style="font-size:13px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.08em;">Stone Types</div>
-              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.5;">
-                • <strong>Cracked Sinker:</strong> Drops if you hesitate.<br/>
-                • <strong>Violet Echo (×2):</strong> Tap its glyph <em>twice</em> in rhythm.<br/>
-                • <strong>Mist (?):</strong> Veiled until you reach the stone right before it.<br/>
-                • <strong>Torii Gate (every 25 stones):</strong> Milestone burst &amp; biome ascent!
+              <div style="font-size:12px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">The Stones</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.55;">
+                • <strong>Cracked Stone:</strong> Sinks beneath your feet. Keep moving.<br/>
+                • <strong>Echo Stone (×2):</strong> Tap twice in rhythm to spring forward.<br/>
+                • <strong>Mist Stone (?):</strong> Reveals itself only as you approach.<br/>
+                • <strong>Torii Gates:</strong> Cross every 25 stones to ascend higher.
               </div>
             </div>
             <div class="tobi-row" style="margin-top:16px;">
@@ -571,9 +577,9 @@ export function createScreenController(
         }
       } else if (ev.type === 'SPLASH' && !save.onboarding.recoveredWobble) {
         if (ev.reason === 'mash') {
-          postSplashTip = 'Panic-mashing sinks you — on a wobble, pause a beat and press the next glyph cleanly.';
+          postSplashTip = 'Don’t rush a wobble — pause a beat and hit the right symbol cleanly.';
         } else if (ev.reason === 'wobble_timeout') {
-          postSplashTip = 'You can save a wobble! Press the next stone’s glyph cleanly before you slip.';
+          postSplashTip = 'You can save a wobble — hit the next symbol cleanly before you slip.';
         }
       } else if (ev.type === 'MILESTONE_GATE') {
         calloutText = `TORII GATE ${ev.gateIndex}!`;
@@ -605,7 +611,8 @@ export function createScreenController(
       ? `${state.stonesCrossed} STONES · ${state.score}`
       : `${state.stonesCrossed} / ${totalMain}`;
 
-    // Diegetic retiring onboarding micro-tip (§22) + post-splash composure lesson when player has time to read
+    // Diegetic retiring onboarding micro-tip (§22) + post-splash recovery cue
+    const verb = isTouchDevice() ? 'Tap' : 'Press';
     let tip = '';
     if (state.twisterResumeHoldRequired && state.currentStoneId !== null) {
       const cur = state.graph.stones.find((s) => s.id === state.currentStoneId);
@@ -615,15 +622,15 @@ export function createScreenController(
     } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble) {
       const cur = state.currentStoneId !== null ? state.graph.stones.find((s) => s.id === state.currentStoneId) : null;
       const next = cur && cur.nextIds.length > 0 ? state.graph.stones.find((s) => s.id === cur.nextIds[0]) : null;
-      if (next) tip = `Don't mash — press [${getGlyph(next.slot)}] cleanly to recover!`;
+      if (next) tip = `Steady — ${verb.toLowerCase()} [${getGlyph(next.slot)}] to recover`;
     } else if (state.playerState === 'BankIdle') {
       const first = state.graph.stones[0];
-      if (state.mode === 'stride' && !save.onboarding.seenStride) {
-        tip = `Stride: Left hand = Left foot · Right hand = Right foot · Press [${getGlyph(first.slot)}]`;
-      } else if (state.mode === 'twister' && !save.onboarding.seenTwister) {
-        tip = `Twister: Hold [${getGlyph(first.slot)}] to stay planted, then hold next before lifting`;
+      if (state.mode === 'stride' && !save.onboarding.seenStride && first) {
+        tip = `Left foot, right foot · ${verb} [${getGlyph(first.slot)}]`;
+      } else if (state.mode === 'twister' && !save.onboarding.seenTwister && first) {
+        tip = `Hold [${getGlyph(first.slot)}] to stay planted, then hold the next stone`;
       } else if (!save.onboarding.steppedFirst && first) {
-        tip = `Press [${getGlyph(first.slot)}] to step onto the first stone`;
+        tip = `${verb} [${getGlyph(first.slot)}] to step`;
       }
     }
 

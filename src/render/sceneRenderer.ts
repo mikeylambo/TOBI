@@ -400,6 +400,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   let currentPbStoneIndex = 0;
   let syncedStoneCount = 0;
   let elapsedRenderTime = 0;
+  let lanternTrailTimer = 0;
   let shakeIntensity = 0;
   let camX = 0;
   let camY = 9.5;
@@ -1027,6 +1028,40 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     // Update runner
     runner.update(state, stonesById, dt);
+
+    // Glowing lantern mote trail in Cloud Gorge / high sky altitude or during Flow ×3+
+    const inSky = currentCrossingId === 'cloud' || state.playerY > 4.5;
+    if (
+      !reducedMotion &&
+      (inSky || state.flowMultiplier >= 3) &&
+      (state.playerState === 'Airborne' || state.playerState === 'Grounded' || state.playerState === 'Cleared')
+    ) {
+      lanternTrailTimer += dt;
+      const emitInterval = state.flowMultiplier >= 4 ? 0.045 : 0.075;
+      if (lanternTrailTimer >= emitInterval) {
+        lanternTrailTimer = 0;
+        const glowColor = inSky ? 0xffd573 : 0x7ce8f5;
+        const m = new THREE.Mesh(
+          sharedParticleGeo,
+          new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.9 })
+        );
+        m.scale.setScalar(0.55);
+        m.position.set(
+          state.playerX + (Math.random() - 0.5) * 0.45,
+          state.playerY + 0.35 + Math.random() * 0.45,
+          state.playerZ - 0.25
+        );
+        vfxGroup.add(m);
+        particles.push({
+          mesh: m,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: 0.7 + Math.random() * 0.6,
+          vz: -0.6 - Math.random() * 0.5,
+          age: 0,
+          maxAge: 0.65 + Math.random() * 0.25,
+        });
+      }
+    }
 
     // Update expanding rings
     for (let i = rings.length - 1; i >= 0; i--) {
