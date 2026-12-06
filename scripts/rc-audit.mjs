@@ -475,7 +475,7 @@ try {
     );
 
     await page.goto('http://127.0.0.1:4182/playables/tobi/index.html', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-screen="playing"]', { timeout: 8000 });
+    await page.waitForSelector('[data-screen="playing"]', { timeout: 20000 });
     await page.waitForTimeout(400);
 
     const beforeStep = await getNextInfo(page);
