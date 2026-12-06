@@ -5,7 +5,7 @@ import { triggerHaptics } from './audio/haptics';
 import { createInputManager } from './input/inputManager';
 import { createSaveStore } from './persistence/saveStore';
 import { createSceneRenderer } from './render/sceneRenderer';
-import { CROSSING_CONFIGS } from './sim/crossings';
+import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
 import { createGameEngine } from './sim/engine';
 import { TUNING } from './sim/tuning';
 import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent } from './sim/types';
@@ -26,7 +26,9 @@ const parseMode = (v: string | null): GameMode =>
   v === 'stride' || v === 'twister' ? v : 'flow';
 
 const parseCrossing = (v: string | null): CrossingId =>
-  v === 'spillway' || v === 'cloud' || v === 'endless' ? v : 'ford';
+  v === 'ford' || v === 'spillway' || v === 'cloud' || v === 'daily' || v === 'endless'
+    ? v
+    : 'endless';
 
 const initialMode = parseMode(params.get('mode'));
 const initialCrossing = parseCrossing(params.get('crossing'));
@@ -60,6 +62,12 @@ let engine = createGameEngine({
 });
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
 
+const getPbStoneFor = (crossingId: CrossingId, mode: GameMode): number => {
+  if (crossingId === 'endless') return saveData.endlessBest[mode]?.stones ?? 0;
+  if (crossingId === 'daily') return saveData.dailyBest[`${getDailyDateKey()}:${mode}`]?.stones ?? 0;
+  return 0;
+};
+
 const startRun = (
   mode: GameMode,
   crossingId: CrossingId,
@@ -67,7 +75,9 @@ const startRun = (
   chaosKeys: boolean,
   seedOverride?: number
 ): void => {
-  const seed = seedOverride ?? CROSSING_CONFIGS[crossingId].defaultSeed;
+  const seed =
+    seedOverride ??
+    (crossingId === 'daily' ? getDailySeed() : CROSSING_CONFIGS[crossingId].defaultSeed);
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
@@ -77,7 +87,7 @@ const startRun = (
     chaosKeys,
     extendedWobble: saveData.settings.extendedWobble,
   });
-  renderer.syncCrossing(engine.getState().graph, crossingId);
+  renderer.syncCrossing(engine.getState().graph, crossingId, getPbStoneFor(crossingId, mode));
   screenController.setSelection(mode, crossingId, stage, chaosKeys);
   screenController.setScreen('playing');
   inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
@@ -200,12 +210,19 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
               engine.getState().stonesCrossed,
               engine.getState().score
             );
+          } else if (engine.getState().crossingId === 'daily') {
+            saveData = saveStore.recordDailyScore(
+              getDailyDateKey(),
+              engine.getState().mode,
+              engine.getState().stonesCrossed,
+              engine.getState().score
+            );
           }
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {
           const st = engine.getState();
-          if (st.crossingId !== 'endless') {
+          if (st.crossingId !== 'endless' && st.crossingId !== 'daily') {
             saveData = saveStore.recordCrossingClear(st.crossingId, st.mode, {
               timeSec: ev.timeSec,
               score: ev.score,
@@ -242,6 +259,9 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     }
   } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
     screenController.closeSettings();
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'howto' && (frame.pausePressed || frame.confirmPressed)) {
+    screenController.closeHowTo();
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 

@@ -21,7 +21,7 @@ import type {
 } from '../sim/types';
 
 export interface SceneRenderer {
-  syncCrossing(graph: CrossingGraph, crossingId: CrossingId): void;
+  syncCrossing(graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex?: number): void;
   render(
     state: Readonly<GameState>,
     events: SimEvent[],
@@ -338,13 +338,27 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     bumpScale: 0.08,
     roughness: 0.85,
   });
-  const mossyMat = new THREE.MeshStandardMaterial({
-    color: 0xe3e7da,
+  const echoMat = new THREE.MeshStandardMaterial({
+    color: 0xeee8f7,
     map: stoneTex.map,
     bumpMap: stoneTex.bumpMap,
-    bumpScale: 0.05,
-    roughness: 0.52,
+    bumpScale: 0.04,
+    roughness: 0.5,
   });
+  const mistMat = new THREE.MeshStandardMaterial({
+    color: 0xd8e4eb,
+    map: stoneTex.map,
+    roughness: 0.72,
+  });
+  const echoRingMat = new THREE.MeshBasicMaterial({ color: 0x8b5cf6, side: THREE.DoubleSide });
+  const mistPuffMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f7fa,
+    transparent: true,
+    opacity: 0.75,
+    roughness: 0.9,
+    flatShading: true,
+  });
+  const pbFlagMat = new THREE.MeshBasicMaterial({ color: 0xffc83d, side: THREE.DoubleSide });
   const wetCollarMat = new THREE.MeshStandardMaterial({
     color: 0x35484f,
     roughness: 0.3,
@@ -380,7 +394,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const rings: ExpandingRing[] = [];
   const particles: SplashParticle[] = [];
 
-  let currentCrossingId: CrossingId = 'ford';
+  let currentCrossingId: CrossingId = 'endless';
+  let currentPbStoneIndex = 0;
   let syncedStoneCount = 0;
   let elapsedRenderTime = 0;
   let shakeIntensity = 0;
@@ -469,7 +484,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     // Decorative riverside embankments, stylized trees, and distant mountain silhouettes
     if (crossingId !== 'cloud') {
-      const bankLen = crossingId === 'endless' ? 160 : graph.finishZ + 14;
+      const isEndless = crossingId === 'endless' || crossingId === 'daily';
+      const bankLen = isEndless ? 160 : graph.finishZ + 14;
       for (const side of [-1, 1]) {
         const slope = new THREE.Mesh(new THREE.BoxGeometry(9, 2.6, bankLen), grassMat);
         slope.position.set(side * 9.8, startY + 0.45, bankLen * 0.45 - 4);
@@ -499,13 +515,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           new THREE.ConeGeometry(9 + Math.abs(m) * 2.2, 13 + (2 - Math.abs(m)) * 4.5, 6),
           mountainMat
         );
-        peak.position.set(m * 13, startY + 4.2, (crossingId === 'endless' ? 88 : graph.finishZ + 24));
+        peak.position.set(m * 13, startY + 4.2, isEndless ? 88 : graph.finishZ + 24);
         banksGroup.add(peak);
       }
     }
 
     // Finish bank + iconic stairs + Torii gate & warm lanterns
-    if (crossingId !== 'endless') {
+    if (crossingId !== 'endless' && crossingId !== 'daily') {
       const fz = graph.finishZ;
       const fy = graph.finishY;
       const farBank = new THREE.Mesh(new THREE.BoxGeometry(13, 1.5, 9), grassMat);
@@ -546,7 +562,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const segments = node.type === 'sinker' ? 7 : 12;
     const height = node.isShortcut ? 0.36 : 0.44;
     const mat =
-      node.type === 'sinker' ? sinkerMat : node.type === 'mossy' ? mossyMat : stableMat;
+      node.type === 'sinker'
+        ? sinkerMat
+        : node.type === 'echo'
+          ? echoMat
+          : node.type === 'mist'
+            ? mistMat
+            : stableMat;
 
     // Beveled top cap + sculpted stone body
     const topCap = new THREE.Mesh(
@@ -600,18 +622,44 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       crack2.position.set(0.08, 0.012, -0.05);
       crack2.rotation.y = -0.85;
       group.add(crack1, crack2);
-    } else if (node.type === 'mossy') {
-      for (let m = 0; m < 7; m++) {
-        const ang = (m / 7) * Math.PI * 2 + 0.3;
-        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), mossTuftMat);
-        tuft.scale.set(1.25, 0.55, 1.25);
-        tuft.position.set(
-          Math.cos(ang) * (node.radius * 0.88),
-          0.02,
-          Math.sin(ang) * (node.radius * 0.88)
+    } else if (node.type === 'echo') {
+      const outer = new THREE.Mesh(
+        new THREE.RingGeometry(node.radius * 1.04, node.radius * 1.18, 24),
+        echoRingMat
+      );
+      outer.rotation.x = -Math.PI / 2;
+      outer.position.y = 0.02;
+      group.add(outer);
+    } else if (node.type === 'mist') {
+      for (let m = 0; m < 5; m++) {
+        const ang = (m / 5) * Math.PI * 2;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), mistPuffMat);
+        puff.scale.set(1.4, 0.5, 1.4);
+        puff.position.set(
+          Math.cos(ang) * (node.radius * 0.85),
+          0.08,
+          Math.sin(ang) * (node.radius * 0.85)
         );
-        group.add(tuft);
+        group.add(puff);
       }
+    }
+
+    // Torii Milestone Gate straddling every 25th stone in Endless Ascent / Daily River!
+    if ((currentCrossingId === 'endless' || currentCrossingId === 'daily') && (node.index + 1) % 25 === 0) {
+      addToriiGate(group, 0, 0.02, 0.25);
+    }
+
+    // Glowing 3D Personal Best Flag planted beside the PB stone!
+    if (
+      (currentCrossingId === 'endless' || currentCrossingId === 'daily') &&
+      currentPbStoneIndex > 0 &&
+      node.index === currentPbStoneIndex - 1
+    ) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.85, 6), concreteMat);
+      pole.position.set(node.radius + 0.32, 0.85, 0);
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 0.34), pbFlagMat);
+      banner.position.set(node.radius + 0.65, 1.52, 0);
+      group.add(pole, banner);
     }
 
     if (node.isShortcut) {
@@ -691,8 +739,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     refreshSkyEnvironment();
   };
 
-  const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId): void => {
+  const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex = 0): void => {
     currentCrossingId = crossingId;
+    currentPbStoneIndex = pbStoneIndex;
     clearGroup(stonesGroup);
     stoneVisuals.clear();
     syncedStoneCount = graph.stones.length;
@@ -785,8 +834,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       syncedStoneCount = state.graph.stones.length;
     }
 
-    // Endless altitude sky/cloud blending
-    if (currentCrossingId === 'endless') {
+    // Endless / Daily altitude sky/cloud blending
+    if (currentCrossingId === 'endless' || currentCrossingId === 'daily') {
       const skyBlend = Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
       cloudGroup.visible = skyBlend > 0.25;
       const zA = new THREE.Color(BIOME_PALETTES.ford.zenith);
@@ -806,6 +855,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           sv.dipOffset = -0.14;
           spawnRing(sv.node.x, sv.node.y, sv.node.z, ev.isShortcut ? 0xffdd88 : 0xeafbff, 1.9, 0.45);
         }
+      } else if (ev.type === 'ECHO_BOUNCE') {
+        const sv = stoneVisuals.get(ev.stoneId);
+        if (sv) {
+          sv.dipOffset = -0.16;
+          spawnRing(sv.node.x, sv.node.y, sv.node.z, 0x8b5cf6, 2.3, 0.45);
+        }
+      } else if (ev.type === 'MILESTONE_GATE') {
+        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
+        spawnVictoryCelebration(ev.x, ev.y + 0.4, ev.z, true);
       } else if (ev.type === 'WOBBLE_START') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
         const sv = stoneVisuals.get(ev.stoneId);
@@ -862,9 +920,17 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         sv.foamRing.material.opacity = 0.36 + Math.sin(elapsedRenderTime * 2.6 + sv.node.id) * 0.12;
       }
 
-      const label = getGlyph(sv.node.slot);
+      const isCurrentStone = sv.node.id === state.currentStoneId;
+      const isNextStone = activeNextIds.has(sv.node.id);
+      const isMistVeiled = sv.node.type === 'mist' && !isNextStone && !isCurrentStone && sv.node.index > (state.stonesCrossed - 1);
+
+      const label = isMistVeiled ? '?' : getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
-      if (activeNextIds.has(sv.node.id)) {
+      if (isMistVeiled) {
+        accent = 'mist';
+      } else if (sv.node.type === 'echo' && state.mode !== 'twister' && (!isCurrentStone || state.echoRemaining > 0)) {
+        accent = 'echo';
+      } else if (isNextStone) {
         accent = sv.node.isShortcut ? 'shortcut' : state.mode === 'stride' ? sv.node.side : 'active';
       } else if (sv.node.isShortcut) {
         accent = 'shortcut';

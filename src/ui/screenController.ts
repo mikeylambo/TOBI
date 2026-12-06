@@ -1,4 +1,4 @@
-import { CROSSING_CONFIGS } from '../sim/crossings';
+import { CROSSING_CONFIGS, getDailyDateKey } from '../sim/crossings';
 import { GAME_TITLE } from '../sim/tuning';
 import type {
   CrossingId,
@@ -11,7 +11,7 @@ import type {
 } from '../sim/types';
 import type { SaveData, SaveSettings } from '../persistence/saveStore';
 
-export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings';
+export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings' | 'howto';
 
 export interface ScreenCallbacks {
   onStartRun(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
@@ -31,6 +31,8 @@ export interface ScreenController {
   setScreen(screen: ScreenName): void;
   openSettingsFrom(origin: 'title' | 'hub' | 'paused'): void;
   closeSettings(): void;
+  openHowToFrom(origin: 'title' | 'hub' | 'paused'): void;
+  closeHowTo(): void;
   setSelection(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
   getSelection(): { mode: GameMode; crossingId: CrossingId; stage: number; chaosKeys: boolean };
   cycleMode(delta: number): void;
@@ -54,12 +56,13 @@ const MODE_LABELS: Record<GameMode, { title: string; desc: string }> = {
   twister: { title: 'Twister', desc: 'Hold to stay planted · Stretch to next stone' },
 };
 
-const CROSSING_ORDER: CrossingId[] = ['ford', 'spillway', 'cloud', 'endless'];
+const CROSSING_ORDER: CrossingId[] = ['endless', 'daily', 'ford', 'spillway', 'cloud'];
 const BIOME_ACCENTS: Record<CrossingId, string> = {
-  ford: '#137a8c',
+  endless: '#137a8c',
+  daily: '#7c3aed',
+  ford: '#22a699',
   spillway: '#d97706',
   cloud: '#e06238',
-  endless: '#6366f1',
 };
 
 const WORDMARK_EMBLEM_SVG = `
@@ -76,9 +79,10 @@ export function createScreenController(
 ): ScreenController {
   let screen: ScreenName = 'title';
   let settingsOrigin: 'title' | 'hub' | 'paused' = 'hub';
+  let howToOrigin: 'title' | 'hub' | 'paused' = 'hub';
   let splashShown = false;
   let selectedMode: GameMode = 'flow';
-  let selectedCrossing: CrossingId = 'ford';
+  let selectedCrossing: CrossingId = 'endless';
   let selectedStage = 1;
   let selectedChaos = false;
   let lastRenderedKey = '';
@@ -86,6 +90,12 @@ export function createScreenController(
   let calloutTimer = 0;
   let postSplashTip = '';
   let disconnectBanner = false;
+
+  const isTouchDevice = (): boolean =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0 ||
+      new URLSearchParams(window.location.search).get('touch') === '1');
 
   const setScreen = (next: ScreenName): void => {
     if (screen !== next) {
@@ -101,6 +111,15 @@ export function createScreenController(
 
   const closeSettings = (): void => {
     setScreen(settingsOrigin);
+  };
+
+  const openHowToFrom = (origin: 'title' | 'hub' | 'paused'): void => {
+    howToOrigin = origin;
+    setScreen('howto');
+  };
+
+  const closeHowTo = (): void => {
+    setScreen(howToOrigin);
   };
 
   const renderStaticScreen = (save: SaveData, state: Readonly<GameState>): void => {
@@ -135,6 +154,7 @@ export function createScreenController(
             </p>
             <div class="tobi-row" style="margin:4px 0 0;">
               <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
+              <button class="tobi-btn secondary" id="btn-title-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
             </div>
           </div>
@@ -144,6 +164,10 @@ export function createScreenController(
         callbacks.onUserGesture();
         setScreen('hub');
       });
+      root.querySelector('#btn-title-howto')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        openHowToFrom('title');
+      });
       root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         openSettingsFrom('title');
@@ -152,26 +176,35 @@ export function createScreenController(
     }
 
     if (screen === 'hub') {
+      if (selectedMode === 'twister' && !save.twisterUnlocked) {
+        selectedMode = 'flow';
+      }
       const modeBtns = (['flow', 'stride', 'twister'] as GameMode[])
-        .map(
-          (m) => `
-          <button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">
-            ${MODE_LABELS[m].title}
-          </button>`
-        )
+        .map((m) => {
+          if (m === 'twister' && !save.twisterUnlocked) {
+            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 3,000 pts or 25 stones to unlock">🔒 Twister</button>`;
+          }
+          return `<button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">${MODE_LABELS[m].title}</button>`;
+        })
         .join('');
 
+      const todayKey = getDailyDateKey();
       const crossingCards = CROSSING_ORDER.map((cid) => {
         const cfg = CROSSING_CONFIGS[cid];
-        const rec = cid === 'endless' ? null : save.records[`${cid}:${selectedMode}`];
+        const rec = cid === 'endless' || cid === 'daily' ? null : save.records[`${cid}:${selectedMode}`];
         const endRec = cid === 'endless' ? save.endlessBest[selectedMode] : null;
+        const dailyRec = cid === 'daily' ? save.dailyBest[`${todayKey}:${selectedMode}`] : null;
         const badge = rec?.dryshod
           ? `<span class="tobi-badge">DRYSHOD</span>`
           : rec
             ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
             : endRec && endRec.stones > 0
-              ? `<span class="tobi-badge" style="background:#137a8c">${endRec.stones} stones</span>`
-              : '';
+              ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
+              : dailyRec && dailyRec.stones > 0
+                ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones} today</span>`
+                : cid === 'daily'
+                  ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
+                  : '';
         return `
           <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
@@ -182,7 +215,7 @@ export function createScreenController(
 
       const activeCfg = CROSSING_CONFIGS[selectedCrossing];
       const stagePickerHtml =
-        selectedCrossing !== 'endless'
+        selectedCrossing !== 'endless' && selectedCrossing !== 'daily'
           ? `<div class="tobi-row" style="margin:6px 0 12px;">
               ${[1, 2, 3]
                 .map(
@@ -195,13 +228,16 @@ export function createScreenController(
              </div>`
           : '';
 
-      const chaosBtn = save.chaosKeysUnlocked
-        ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
-             Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
-           </button>`
-        : `<div style="font-size:12px;color:#525d68;margin-bottom:10px;">
-             Clear 2 crossings or reach 30 Endless stones to unlock <strong>Chaos Keys (26-Key)</strong>
-           </div>`;
+      const touch = isTouchDevice();
+      const chaosBtn = touch
+        ? ''
+        : save.chaosKeysUnlocked
+          ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
+               Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
+             </button>`
+          : `<div style="font-size:12px;color:#525d68;margin-bottom:8px;">
+               Reach 30 stones to unlock <strong>Chaos Keys</strong> · 25 stones or 3,000 pts to unlock <strong>Twister</strong>
+             </div>`;
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
@@ -212,7 +248,7 @@ export function createScreenController(
                 ${WORDMARK_EMBLEM_SVG}
                 <h2 class="tobi-card-title">${GAME_TITLE}</h2>
               </div>
-              <button class="tobi-btn secondary" id="btn-settings" style="padding:7px 14px;font-size:11px;">SETTINGS</button>
+              <button class="tobi-btn secondary" id="btn-menu-howto" style="padding:7px 14px;font-size:11px;">HOW TO</button>
             </div>
             <div style="font-size:13px;color:#525d68;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
@@ -220,7 +256,8 @@ export function createScreenController(
             ${stagePickerHtml}
             ${chaosBtn}
             <div class="tobi-row" style="margin-top:12px;">
-              <button class="tobi-btn primary-glow" id="btn-start">START CROSSING</button>
+              <button class="tobi-btn primary-glow" id="btn-start">START</button>
+              <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
         </div>
@@ -229,6 +266,10 @@ export function createScreenController(
       root.querySelector('#btn-back-title')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         setScreen('title');
+      });
+      root.querySelector('#btn-menu-howto')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        openHowToFrom('hub');
       });
       root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -279,6 +320,7 @@ export function createScreenController(
               <button class="tobi-btn secondary" id="btn-retry">RETRY</button>
             </div>
             <div class="tobi-row" style="margin-top:6px;">
+              <button class="tobi-btn secondary" id="btn-pause-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-pause-settings">SETTINGS</button>
               <button class="tobi-btn secondary" id="btn-hub">MENU</button>
             </div>
@@ -292,6 +334,9 @@ export function createScreenController(
       root.querySelector('#btn-retry')?.addEventListener('click', () => {
         disconnectBanner = false;
         callbacks.onRetry();
+      });
+      root.querySelector('#btn-pause-howto')?.addEventListener('click', () => {
+        openHowToFrom('paused');
       });
       root.querySelector('#btn-pause-settings')?.addEventListener('click', () => {
         openSettingsFrom('paused');
@@ -403,6 +448,42 @@ export function createScreenController(
         lastRenderedKey = '';
       });
       root.querySelector('#btn-back-hub')?.addEventListener('click', () => closeSettings());
+      return;
+    }
+
+    if (screen === 'howto') {
+      const touch = isTouchDevice();
+      const ctrlText = touch
+        ? 'Use the <strong>Left Thumb Pad (◀ ▼ ▲ ▶)</strong> and <strong>Right Thumb Pad (A B X Y)</strong> to match the glyph on the next stone.'
+        : 'Press <strong>A S D F</strong> (Left Hand) and <strong>J K L ;</strong> (Right Hand)—or plug in any Gamepad (<strong>D-Pad + ABXY</strong>)—to match the next stone.';
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="howto">
+          <div class="tobi-card" style="max-width:520px;text-align:left;">
+            <h2 class="tobi-card-title" style="text-align:center;margin-bottom:12px;">HOW TO PLAY</h2>
+            <div class="tobi-setting-row" style="display:block;">
+              <div style="font-size:13px;color:#137a8c;text-transform:uppercase;letter-spacing:0.08em;">Controls</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:3px;">${ctrlText}</div>
+            </div>
+            <div class="tobi-setting-row" style="display:block;">
+              <div style="font-size:13px;color:#e06238;text-transform:uppercase;letter-spacing:0.08em;">Composure Rule</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:3px;">Wrong press = <strong>Wobble</strong>. Don't mash! Pause a beat and press the true glyph cleanly to save your run.</div>
+            </div>
+            <div class="tobi-setting-row" style="display:block;">
+              <div style="font-size:13px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.08em;">Stone Types</div>
+              <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.5;">
+                • <strong>Cracked Sinker:</strong> Drops if you hesitate.<br/>
+                • <strong>Violet Echo (×2):</strong> Tap its glyph <em>twice</em> in rhythm.<br/>
+                • <strong>Mist (?):</strong> Veiled until you reach the stone right before it.<br/>
+                • <strong>Torii Gate (every 25 stones):</strong> Milestone burst &amp; biome ascent!
+              </div>
+            </div>
+            <div class="tobi-row" style="margin-top:16px;">
+              <button class="tobi-btn primary-glow" id="btn-close-howto">GOT IT</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#btn-close-howto')?.addEventListener('click', () => closeHowTo());
     }
   };
 
@@ -440,6 +521,9 @@ export function createScreenController(
         } else if (ev.reason === 'wobble_timeout') {
           postSplashTip = 'You can save a wobble! Press the next stone’s glyph cleanly before you slip.';
         }
+      } else if (ev.type === 'MILESTONE_GATE') {
+        calloutText = `TORII GATE ${ev.gateIndex}!`;
+        calloutTimer = 1.1;
       } else if (ev.type === 'VICTORY_LAND') {
         calloutText = ev.dryshod ? 'DRYSHOD!!' : 'CROSSED!!';
         calloutTimer = 1.2;
@@ -461,11 +545,11 @@ export function createScreenController(
 
     // Minimal Gameplay HUD (§21 HUD budget)
     const totalMain = state.graph.stones.filter((s) => !s.isShortcut).length;
-    const pct = state.crossingId === 'endless' ? 100 : Math.min(100, Math.round((state.stonesCrossed / totalMain) * 100));
-    const progressLabel =
-      state.crossingId === 'endless'
-        ? `${state.stonesCrossed} STONES`
-        : `${state.stonesCrossed} / ${totalMain}`;
+    const isEndless = state.crossingId === 'endless' || state.crossingId === 'daily';
+    const pct = isEndless ? 100 : Math.min(100, Math.round((state.stonesCrossed / totalMain) * 100));
+    const progressLabel = isEndless
+      ? `${state.stonesCrossed} STONES · ${state.score}`
+      : `${state.stonesCrossed} / ${totalMain}`;
 
     // Diegetic retiring onboarding micro-tip (§22) + post-splash composure lesson when player has time to read
     let tip = '';
@@ -577,7 +661,7 @@ export function createScreenController(
     if (progLabelEl) progLabelEl.textContent = progressLabel;
 
     const trackEl = root.querySelector<HTMLElement>('#hud-progress-track');
-    if (trackEl) trackEl.style.display = state.crossingId === 'endless' ? 'none' : 'block';
+    if (trackEl) trackEl.style.display = isEndless ? 'none' : 'block';
 
     const fillEl = root.querySelector<HTMLElement>('#hud-progress-fill');
     if (fillEl) fillEl.style.width = `${pct}%`;
@@ -619,6 +703,8 @@ export function createScreenController(
     setScreen,
     openSettingsFrom,
     closeSettings,
+    openHowToFrom,
+    closeHowTo,
     setSelection: (mode, crossingId, stage, chaosKeys) => {
       selectedMode = mode;
       selectedCrossing = crossingId;

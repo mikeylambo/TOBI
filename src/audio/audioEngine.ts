@@ -139,13 +139,23 @@ export function createAudioEngine(): AudioEngine {
         } else if (ev.stoneType === 'sinker') {
           playTone(ctx, 130, 0.16, 'triangle', 0.34, 75);
           playNoiseBurst(ctx, 0.12, 520, 0.14);
-        } else if (ev.stoneType === 'mossy') {
-          playNoiseBurst(ctx, 0.09, 900, 0.22);
-          playTone(ctx, pitch * 0.85, 0.12, 'sine', 0.18);
+        } else if (ev.stoneType === 'echo') {
+          playTone(ctx, pitch * 1.15, 0.14, 'triangle', 0.24);
+        } else if (ev.stoneType === 'mist') {
+          playNoiseBurst(ctx, 0.1, 1200, 0.16);
+          playTone(ctx, pitch * 1.25, 0.18, 'sine', 0.22);
         } else {
           playTone(ctx, 210, 0.06, 'triangle', 0.25, 110);
           playTone(ctx, pitch, 0.18, 'sine', 0.22);
         }
+      } else if (ev.type === 'ECHO_BOUNCE') {
+        playTone(ctx, 523.25, 0.12, 'triangle', 0.28);
+        playTone(ctx, 659.25, 0.16, 'sine', 0.22);
+      } else if (ev.type === 'MILESTONE_GATE') {
+        duckAmbient(ctx);
+        playTone(ctx, 392.0, 0.65, 'sine', 0.28);
+        playTone(ctx, 587.33, 0.72, 'triangle', 0.24);
+        playTone(ctx, 783.99, 0.85, 'sine', 0.22);
       } else if (ev.type === 'WOBBLE_START') {
         playTone(ctx, 340, 0.16, 'sawtooth', 0.2, 160);
         playTone(ctx, 190, 0.08, 'square', 0.12);

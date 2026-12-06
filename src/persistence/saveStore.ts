@@ -29,8 +29,10 @@ export interface SaveSettings {
 export interface SaveData {
   version: number;
   chaosKeysUnlocked: boolean;
+  twisterUnlocked: boolean;
   records: Record<string, CrossingRecord>;
   endlessBest: Record<GameMode, EndlessRecord>;
+  dailyBest: Record<string, EndlessRecord>;
   onboarding: {
     steppedFirst: boolean;
     recoveredWobble: boolean;
@@ -44,11 +46,12 @@ export interface SaveStore {
   load(): SaveData;
   save(data: SaveData): void;
   recordCrossingClear(
-    crossingId: Exclude<CrossingId, 'endless'>,
+    crossingId: Exclude<CrossingId, 'endless' | 'daily'>,
     mode: GameMode,
     result: { timeSec: number; score: number; dryshod: boolean; maxFlow: number }
   ): SaveData;
   recordEndlessScore(mode: GameMode, stones: number, score: number): SaveData;
+  recordDailyScore(dateKey: string, mode: GameMode, stones: number, score: number): SaveData;
   updateSettings(partial: Partial<SaveSettings>): SaveData;
   markOnboarding(flag: keyof SaveData['onboarding']): SaveData;
   reset(): SaveData;
@@ -58,12 +61,14 @@ export function createDefaultSave(): SaveData {
   return {
     version: SAVE_VERSION,
     chaosKeysUnlocked: false,
+    twisterUnlocked: false,
     records: {},
     endlessBest: {
       flow: { stones: 0, score: 0 },
       stride: { stones: 0, score: 0 },
       twister: { stones: 0, score: 0 },
     },
+    dailyBest: {},
     onboarding: {
       steppedFirst: false,
       recoveredWobble: false,
@@ -112,6 +117,7 @@ export function createSaveStore(storage?: Storage): SaveStore {
           ...(parsed.settings ?? {}),
         },
         records: parsed.records ?? {},
+        dailyBest: parsed.dailyBest ?? {},
       };
     } catch {
       return fallback;
@@ -149,6 +155,9 @@ export function createSaveStore(storage?: Storage): SaveStore {
     if (countDistinctCrossingsCleared(data.records) >= 2) {
       data.chaosKeysUnlocked = true;
     }
+    if (result.score >= 3000) {
+      data.twisterUnlocked = true;
+    }
     save(data);
     return data;
   };
@@ -162,6 +171,27 @@ export function createSaveStore(storage?: Storage): SaveStore {
     };
     if (stones >= 30) {
       data.chaosKeysUnlocked = true;
+    }
+    if (score >= 3000 || stones >= 25) {
+      data.twisterUnlocked = true;
+    }
+    save(data);
+    return data;
+  };
+
+  const recordDailyScore: SaveStore['recordDailyScore'] = (dateKey, mode, stones, score) => {
+    const data = load();
+    const key = `${dateKey}:${mode}`;
+    const prev = data.dailyBest[key] ?? { stones: 0, score: 0 };
+    data.dailyBest[key] = {
+      stones: Math.max(prev.stones, stones),
+      score: Math.max(prev.score, score),
+    };
+    if (stones >= 30) {
+      data.chaosKeysUnlocked = true;
+    }
+    if (score >= 3000 || stones >= 25) {
+      data.twisterUnlocked = true;
     }
     save(data);
     return data;
@@ -194,6 +224,7 @@ export function createSaveStore(storage?: Storage): SaveStore {
     save,
     recordCrossingClear,
     recordEndlessScore,
+    recordDailyScore,
     updateSettings,
     markOnboarding,
     reset,

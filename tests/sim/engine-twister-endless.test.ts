@@ -150,14 +150,19 @@ describe('GameEngine — Twister & Endless modes', () => {
         engine.step(makeInput({ justPressed: [s0.slot] }));
       } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
         const cur = getStone(engine, s.currentStoneId);
-        const next = getStone(engine, cur.nextIds[0]);
-        engine.step(makeInput({ justPressed: [next.slot] }));
+        if (s.echoRemaining > 0) {
+          engine.step(makeInput({ justPressed: [cur.slot] }));
+        } else {
+          const next = getStone(engine, cur.nextIds[0]);
+          engine.step(makeInput({ justPressed: [next.slot] }));
+        }
       } else {
         engine.step(makeInput());
       }
     }
 
     expect(engine.getState().stonesCrossed).toBeGreaterThanOrEqual(26);
+    expect(engine.getState().milestonesCleared).toBeGreaterThanOrEqual(1);
     expect(engine.getState().altitudeTier).toBeGreaterThanOrEqual(1);
     expect(engine.getState().graph.stones.length).toBeGreaterThan(initialCount);
   });

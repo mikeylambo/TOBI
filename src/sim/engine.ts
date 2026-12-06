@@ -65,6 +65,8 @@ function makeInitialState(cfg: EngineConfig): GameState {
     wobbleMax: TUNING.WOBBLE_WINDOW_STD,
     wobbleReason: null,
     sinkElapsed: 0,
+    echoRemaining: 0,
+    milestonesCleared: 0,
     leapTimer: 0,
     splashTimer: 0,
     clearTimer: 0,
@@ -111,13 +113,16 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       .filter((s): s is StoneNode => Boolean(s));
   };
 
+  const isEndlessMode = (): boolean => {
+    return state.crossingId === 'endless' || state.crossingId === 'daily';
+  };
+
   const isSkyEnvironment = (): boolean => {
-    return state.crossingId === 'cloud' || (state.crossingId === 'endless' && state.altitudeTier >= 2);
+    return state.crossingId === 'cloud' || (isEndlessMode() && state.altitudeTier >= 2);
   };
 
   const wobbleWindowForCurrent = (): number => {
-    const cur = getStone(state.currentStoneId);
-    const base = cur?.type === 'mossy' ? TUNING.WOBBLE_WINDOW_MOSSY : TUNING.WOBBLE_WINDOW_STD;
+    const base = TUNING.WOBBLE_WINDOW_STD;
     return extendedWobble ? base * TUNING.WOBBLE_ASSIST_MULTIPLIER : base;
   };
 
@@ -212,6 +217,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.playerY = stone.y;
     state.playerZ = stone.z;
     state.sinkElapsed = 0;
+    state.echoRemaining = stone.type === 'echo' && state.mode !== 'twister' ? 1 : 0;
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
 
     const basePts = stone.isShortcut
@@ -222,13 +228,29 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.score += basePts * state.flowMultiplier;
     if (stone.isShortcut) state.shortcutCount += 1;
 
-    if (state.crossingId === 'endless') {
-      const tier = stone.index >= 60 ? 3 : stone.index >= 40 ? 2 : stone.index >= 20 ? 1 : 0;
+    if (isEndlessMode()) {
+      const tier = stone.index >= 75 ? 3 : stone.index >= 50 ? 2 : stone.index >= 25 ? 1 : 0;
       state.altitudeTier = tier;
       const mainCount = state.graph.stones.filter((s) => !s.isShortcut).length;
       if (mainCount - stone.index < 14) {
         state.graph = extendEndlessGraph(state.graph, 24);
         rebuildMap();
+      }
+      // Every 25th stone triggers a Torii Milestone Gate celebration!
+      if ((stone.index + 1) % 25 === 0) {
+        const gateIndex = Math.floor((stone.index + 1) / 25);
+        if (gateIndex > state.milestonesCleared) {
+          state.milestonesCleared = gateIndex;
+          state.score += 500;
+          events.push({
+            type: 'MILESTONE_GATE',
+            gateIndex,
+            stoneIndex: stone.index,
+            x: stone.x,
+            y: stone.y,
+            z: stone.z,
+          });
+        }
       }
     }
 
@@ -241,7 +263,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     });
 
     // Check Crossing Clear for discrete crossings → launch heroic leap onto far-bank Torii platform
-    if (state.crossingId !== 'endless' && stone.nextIds.length === 0) {
+    if (!isEndlessMode() && stone.nextIds.length === 0) {
       state.playerState = 'Cleared';
       state.clearTimer = 0;
       state.arcStartX = stone.x;
@@ -296,10 +318,16 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       if (t >= 1) {
         const landedGrounded = landOnStone(target, events);
         if (landedGrounded && state.bufferedSlot !== null) {
-          const nexts = getNextStones();
-          const match = nexts.find((s) => s.slot === state.bufferedSlot);
-          if (match) {
-            launchJump(match, false, events);
+          if (state.echoRemaining > 0 && state.bufferedSlot === target.slot) {
+            state.echoRemaining = 0;
+            state.score += 75 * state.flowMultiplier;
+            events.push({ type: 'ECHO_BOUNCE', stoneId: target.id });
+          } else if (state.echoRemaining === 0) {
+            const nexts = getNextStones();
+            const match = nexts.find((s) => s.slot === state.bufferedSlot);
+            if (match) {
+              launchJump(match, false, events);
+            }
           }
           state.bufferedSlot = null;
           state.bufferedFrames = 0;
@@ -323,11 +351,31 @@ export function createGameEngine(config: EngineConfig): GameEngine {
           triggerSplash('sink_timeout', events);
           return;
         }
+      } else if (isEndlessMode() && state.altitudeTier >= 3 && cur) {
+        // Twilight Summit (75+): even stable stones slowly sink after 2.2s to prevent camping
+        state.sinkElapsed += TUNING.DT;
+        if (state.sinkElapsed >= 2.2) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
       }
 
       if (pressed.length === 0) return;
       if (pressed.length >= 2) {
         triggerWobble('mash', events, pressed[1]);
+        return;
+      }
+
+      // Echo (×2) stone requires a crisp second tap of its own glyph before advancing
+      if (state.echoRemaining > 0 && cur) {
+        if (pressed[0] === cur.slot) {
+          state.echoRemaining = 0;
+          state.timeSinceLastStep = 0;
+          state.score += 75 * state.flowMultiplier;
+          events.push({ type: 'ECHO_BOUNCE', stoneId: cur.id });
+          return;
+        }
+        triggerWobble('wrong_key', events, pressed[0]);
         return;
       }
 
@@ -357,9 +405,19 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         return;
       }
       if (pressed.length === 1) {
+        if (state.echoRemaining > 0 && cur && pressed[0] === cur.slot) {
+          state.savedCount += 1;
+          state.score += TUNING.SCORE_COMPOSED;
+          state.echoRemaining = 0;
+          state.playerState = 'Grounded';
+          state.wobbleReason = null;
+          events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
+          events.push({ type: 'ECHO_BOUNCE', stoneId: cur.id });
+          return;
+        }
         const nexts = getNextStones();
         const match = nexts.find((s) => s.slot === pressed[0]);
-        if (match) {
+        if (match && state.echoRemaining === 0) {
           state.savedCount += 1;
           state.score += TUNING.SCORE_COMPOSED;
           events.push({ type: 'COMPOSED_SAVE', stoneId: cur?.id ?? 0 });
