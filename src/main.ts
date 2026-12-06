@@ -116,9 +116,9 @@ const screenController = createScreenController(uiRoot, {
 });
 
 screenController.setSelection(initialMode, initialCrossing, initialChaos);
-// Guard against stray address-bar Enter / key events on page load skipping the Title screen
+// YouTube Playables zero-friction entry: boot straight into gameplay unless ?menu=1
 inputManager.setMenuGuardFrames(24);
-if (params.get('instant') === '1' || params.get('play') === '1') {
+if (params.get('menu') !== '1') {
   startRun(initialMode, initialCrossing, initialChaos, initialSeed);
 }
 
