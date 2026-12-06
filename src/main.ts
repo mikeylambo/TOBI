@@ -116,7 +116,9 @@ const screenController = createScreenController(uiRoot, {
 });
 
 screenController.setSelection(initialMode, initialCrossing, initialChaos);
-if (params.has('mode') || params.has('crossing')) {
+// Guard against stray address-bar Enter / key events on page load skipping the Title screen
+inputManager.setMenuGuardFrames(24);
+if (params.get('instant') === '1' || params.get('play') === '1') {
   startRun(initialMode, initialCrossing, initialChaos, initialSeed);
 }
 
@@ -138,9 +140,9 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     audio.unlock();
   }
 
-  if (screen === 'title' && (frame.confirmPressed || frame.justPressed.length > 0)) {
-    screenController.setScreen('hub');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  if (screen === 'title' && frame.confirmPressed) {
+    const sel = screenController.getSelection();
+    startRun(sel.mode, sel.crossingId, sel.chaosKeys);
   } else if (screen === 'hub') {
     if (frame.justPressed.includes('L0')) screenController.cycleMode(-1);
     if (frame.justPressed.includes('L3')) screenController.cycleMode(1);

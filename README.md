@@ -7,10 +7,10 @@
 A stylized 3D stepping-stone crossing game where your keyboard, gamepad, or two thumbs become your runner's feet—leaping across sunlit rivers and floating sky-stones to reach the far Torii gate.
 
 ### Play Now
-- **Jump straight into Calm Ford (recommended for first run):** https://tobi-weld.vercel.app/?mode=flow&crossing=ford
-- **Full Hub (all modes & crossings):** https://tobi-weld.vercel.app
-- **Try Cloud Crossing (floating sky-stones):** https://tobi-weld.vercel.app/?crossing=cloud&mode=flow
-- **Try Twister (hold-to-stand):** https://tobi-weld.vercel.app/?crossing=ford&mode=twister
+- **Main Title & Full Experience:** https://tobi-weld.vercel.app
+- **Zero-Friction Instant Play (YT Playable style):** https://tobi-weld.vercel.app/?mode=flow&crossing=ford&instant=1
+- **Try Cloud Crossing (floating sky-stones):** https://tobi-weld.vercel.app/?crossing=cloud&mode=flow&instant=1
+- **Try Twister (hold-to-stand):** https://tobi-weld.vercel.app/?crossing=ford&mode=twister&instant=1
 
 ---
 
