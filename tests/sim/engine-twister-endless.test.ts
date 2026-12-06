@@ -150,12 +150,8 @@ describe('GameEngine — Twister & Endless modes', () => {
         engine.step(makeInput({ justPressed: [s0.slot] }));
       } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
         const cur = getStone(engine, s.currentStoneId);
-        if (s.echoRemaining > 0) {
-          engine.step(makeInput({ justPressed: [cur.slot] }));
-        } else {
-          const next = getStone(engine, cur.nextIds[0]);
-          engine.step(makeInput({ justPressed: [next.slot] }));
-        }
+        const next = getStone(engine, cur.nextIds[0]);
+        engine.step(makeInput({ justPressed: [next.slot] }));
       } else {
         engine.step(makeInput());
       }
@@ -165,5 +161,44 @@ describe('GameEngine — Twister & Endless modes', () => {
     expect(engine.getState().milestonesCleared).toBeGreaterThanOrEqual(1);
     expect(engine.getState().altitudeTier).toBeGreaterThanOrEqual(1);
     expect(engine.getState().graph.stones.length).toBeGreaterThan(initialCount);
+  });
+
+  it('Echo stones require two taps BEFORE the player leaps onto them', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 7777, chaosKeys: false });
+    // Advance until the next stone is an Echo stone
+    let safety = 0;
+    while (safety < 2000) {
+      safety++;
+      const s = engine.getState();
+      if (s.playerState === 'BankIdle') {
+        engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
+      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        const next = getStone(engine, cur.nextIds[0]);
+        if (next.type === 'echo') break;
+        engine.step(makeInput({ justPressed: [next.slot] }));
+      } else {
+        engine.step(makeInput());
+      }
+    }
+
+    const before = engine.getState();
+    const cur = getStone(engine, before.currentStoneId!);
+    const echoNext = getStone(engine, cur.nextIds[0]);
+    expect(echoNext.type).toBe('echo');
+
+    // 1st tap primes the Echo stone without leaving cur
+    const ev1 = engine.step(makeInput({ justPressed: [echoNext.slot] }));
+    expect(ev1.some((e) => e.type === 'ECHO_BOUNCE' && e.stoneId === echoNext.id)).toBe(true);
+    expect(engine.getState().playerState).toBe('Grounded');
+    expect(engine.getState().currentStoneId).toBe(cur.id);
+    expect(engine.getState().echoRemaining).toBe(1);
+
+    // 2nd tap launches the player onto the Echo stone
+    const ev2 = engine.step(makeInput({ justPressed: [echoNext.slot] }));
+    expect(ev2.some((e) => e.type === 'STEP_LAUNCH' && e.toId === echoNext.id)).toBe(true);
+    expect(engine.getState().playerState).toBe('Airborne');
+    expect(engine.getState().targetStoneId).toBe(echoNext.id);
+    expect(engine.getState().echoRemaining).toBe(0);
   });
 });

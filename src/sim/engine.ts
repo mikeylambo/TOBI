@@ -217,7 +217,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.playerY = stone.y;
     state.playerZ = stone.z;
     state.sinkElapsed = 0;
-    state.echoRemaining = stone.type === 'echo' && state.mode !== 'twister' ? 1 : 0;
+    state.echoRemaining = 0;
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
 
     const basePts = stone.isShortcut
@@ -284,6 +284,23 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     return true;
   };
 
+  // Pre-leap Echo (×2) handler: first tap primes the upcoming Echo stone, second tap launches onto it
+  const attemptStepTo = (target: StoneNode, isRecovery: boolean, events: SimEvent[]): void => {
+    if (target.type === 'echo' && state.mode !== 'twister' && state.echoRemaining === 0) {
+      state.echoRemaining = 1;
+      state.timeSinceLastStep = 0;
+      state.score += 75 * state.flowMultiplier;
+      if (isRecovery) {
+        state.playerState = 'Grounded';
+        state.wobbleReason = null;
+      }
+      events.push({ type: 'ECHO_BOUNCE', stoneId: target.id });
+      return;
+    }
+    state.echoRemaining = 0;
+    launchJump(target, isRecovery, events);
+  };
+
   const stepFlowOrStride = (input: InputFrame, events: SimEvent[]): void => {
     const pressed = input.justPressed;
 
@@ -291,7 +308,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       if (pressed.length === 0) return;
       const nexts = getNextStones();
       if (pressed.length === 1 && nexts.length > 0 && pressed[0] === nexts[0].slot) {
-        launchJump(nexts[0], false, events);
+        attemptStepTo(nexts[0], false, events);
       }
       return;
     }
@@ -318,16 +335,10 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       if (t >= 1) {
         const landedGrounded = landOnStone(target, events);
         if (landedGrounded && state.bufferedSlot !== null) {
-          if (state.echoRemaining > 0 && state.bufferedSlot === target.slot) {
-            state.echoRemaining = 0;
-            state.score += 75 * state.flowMultiplier;
-            events.push({ type: 'ECHO_BOUNCE', stoneId: target.id });
-          } else if (state.echoRemaining === 0) {
-            const nexts = getNextStones();
-            const match = nexts.find((s) => s.slot === state.bufferedSlot);
-            if (match) {
-              launchJump(match, false, events);
-            }
+          const nexts = getNextStones();
+          const match = nexts.find((s) => s.slot === state.bufferedSlot);
+          if (match) {
+            attemptStepTo(match, false, events);
           }
           state.bufferedSlot = null;
           state.bufferedFrames = 0;
@@ -366,23 +377,10 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         return;
       }
 
-      // Echo (×2) stone requires a crisp second tap of its own glyph before advancing
-      if (state.echoRemaining > 0 && cur) {
-        if (pressed[0] === cur.slot) {
-          state.echoRemaining = 0;
-          state.timeSinceLastStep = 0;
-          state.score += 75 * state.flowMultiplier;
-          events.push({ type: 'ECHO_BOUNCE', stoneId: cur.id });
-          return;
-        }
-        triggerWobble('wrong_key', events, pressed[0]);
-        return;
-      }
-
       const nexts = getNextStones();
       const match = nexts.find((s) => s.slot === pressed[0]);
       if (match) {
-        launchJump(match, false, events);
+        attemptStepTo(match, false, events);
       } else {
         triggerWobble('wrong_key', events, pressed[0]);
       }
@@ -405,23 +403,13 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         return;
       }
       if (pressed.length === 1) {
-        if (state.echoRemaining > 0 && cur && pressed[0] === cur.slot) {
-          state.savedCount += 1;
-          state.score += TUNING.SCORE_COMPOSED;
-          state.echoRemaining = 0;
-          state.playerState = 'Grounded';
-          state.wobbleReason = null;
-          events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
-          events.push({ type: 'ECHO_BOUNCE', stoneId: cur.id });
-          return;
-        }
         const nexts = getNextStones();
         const match = nexts.find((s) => s.slot === pressed[0]);
-        if (match && state.echoRemaining === 0) {
+        if (match) {
           state.savedCount += 1;
           state.score += TUNING.SCORE_COMPOSED;
           events.push({ type: 'COMPOSED_SAVE', stoneId: cur?.id ?? 0 });
-          launchJump(match, true, events);
+          attemptStepTo(match, true, events);
           return;
         }
         triggerSplash('mash', events);

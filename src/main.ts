@@ -154,6 +154,9 @@ const screenController = createScreenController(uiRoot, {
     inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
     engine.setExtendedWobble(saveData.settings.extendedWobble);
   },
+  onSetPlayerName: (name) => {
+    saveData = saveStore.setPlayerName(name);
+  },
   onUserGesture: () => audio.unlock(),
 });
 
@@ -266,13 +269,14 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         }
       }
 
-      // Show Endless/Daily Run Summary on meaningful runs (>=10 stones or new PB) right after splash
+      // Show Endless/Daily Run Summary right after splash
       const stAfter = engine.getState();
+      const minStonesForSummary = stAfter.crossingId === 'daily' ? 3 : 10;
       if (
         (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
         stAfter.playerState === 'Falling' &&
         stAfter.splashTimer >= 0.55 &&
-        (stAfter.stonesCrossed >= 10 || stAfter.stonesCrossed > runStartPbStones)
+        (stAfter.stonesCrossed >= minStonesForSummary || stAfter.stonesCrossed > runStartPbStones)
       ) {
         screenController.setRunSummary({
           isNewBest: stAfter.stonesCrossed > runStartPbStones && stAfter.stonesCrossed > 0,
@@ -315,6 +319,9 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   } else if (screen === 'howto' && (frame.pausePressed || frame.confirmPressed)) {
     screenController.closeHowTo();
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'leaderboard' && frame.pausePressed) {
+    screenController.setScreen('hub');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 

@@ -28,6 +28,7 @@ export interface SaveSettings {
 
 export interface SaveData {
   version: number;
+  playerName: string;
   chaosKeysUnlocked: boolean;
   twisterUnlocked: boolean;
   records: Record<string, CrossingRecord>;
@@ -57,6 +58,7 @@ export interface SaveStore {
   recordEndlessScore(mode: GameMode, stones: number, score: number): SaveData;
   recordDailyScore(dateKey: string, mode: GameMode, stones: number, score: number): SaveData;
   updateSettings(partial: Partial<SaveSettings>): SaveData;
+  setPlayerName(name: string): SaveData;
   markOnboarding(flag: keyof SaveData['onboarding']): SaveData;
   reset(): SaveData;
 }
@@ -64,6 +66,7 @@ export interface SaveStore {
 export function createDefaultSave(): SaveData {
   return {
     version: SAVE_VERSION,
+    playerName: '',
     chaosKeysUnlocked: false,
     twisterUnlocked: false,
     records: {},
@@ -209,6 +212,13 @@ export function createSaveStore(storage?: Storage): SaveStore {
     return data;
   };
 
+  const setPlayerName: SaveStore['setPlayerName'] = (name) => {
+    const data = load();
+    data.playerName = name.trim().slice(0, 14).toUpperCase();
+    save(data);
+    return data;
+  };
+
   const markOnboarding: SaveStore['markOnboarding'] = (flag) => {
     const data = load();
     if (!data.onboarding[flag]) {
@@ -231,6 +241,7 @@ export function createSaveStore(storage?: Storage): SaveStore {
     recordEndlessScore,
     recordDailyScore,
     updateSettings,
+    setPlayerName,
     markOnboarding,
     reset,
   };

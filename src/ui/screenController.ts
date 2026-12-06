@@ -1,5 +1,10 @@
 import { CROSSING_CONFIGS, getDailyDateKey } from '../sim/crossings';
 import { GAME_TITLE } from '../sim/tuning';
+import {
+  fetchDailyLeaderboard,
+  submitDailyScore,
+  type DailyLeaderboardEntry,
+} from '../net/leaderboardClient';
 import type {
   CrossingId,
   GameMode,
@@ -11,7 +16,15 @@ import type {
 } from '../sim/types';
 import type { SaveData, SaveSettings } from '../persistence/saveStore';
 
-export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings' | 'howto';
+export type ScreenName =
+  | 'title'
+  | 'hub'
+  | 'playing'
+  | 'paused'
+  | 'results'
+  | 'settings'
+  | 'howto'
+  | 'leaderboard';
 
 export interface ScreenCallbacks {
   onStartRun(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
@@ -23,6 +36,7 @@ export interface ScreenCallbacks {
   onTouchDown(slot: StandardSlot, pointerId: number): void;
   onTouchUp(pointerId: number): void;
   onUpdateSettings(partial: Partial<SaveSettings>): void;
+  onSetPlayerName(name: string): void;
   onUserGesture(): void;
 }
 
@@ -101,6 +115,30 @@ export function createScreenController(
   let postSplashTip = '';
   let disconnectBanner = false;
   let runSummary: RunSummaryMeta | null = null;
+  let lbEntries: DailyLeaderboardEntry[] = [];
+  let lbLoading = false;
+  let lbOffline = false;
+  let lbLoadedKey = '';
+  let lbSubmittedRank: number | null = null;
+  let lbSubmitting = false;
+  let lbMode: GameMode = 'flow';
+
+  const loadDailyBoard = (mode: GameMode, force = false): void => {
+    const date = getDailyDateKey();
+    const key = `${date}:${mode}`;
+    if (!force && lbLoadedKey === key && !lbLoading) return;
+    lbLoadedKey = key;
+    lbLoading = true;
+    lbOffline = false;
+    lastRenderedKey = '';
+    void fetchDailyLeaderboard(date, mode).then((res) => {
+      if (lbLoadedKey !== key) return;
+      lbLoading = false;
+      lbEntries = res.entries;
+      lbOffline = Boolean(res.offline);
+      lastRenderedKey = '';
+    });
+  };
 
   const isTouchDevice = (): boolean =>
     typeof window !== 'undefined' &&
@@ -254,6 +292,7 @@ export function createScreenController(
             ${chaosBtn}
             <div class="tobi-row" style="margin-top:12px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
+              ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">🏆 BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
@@ -298,6 +337,12 @@ export function createScreenController(
       root.querySelector('#btn-start')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         callbacks.onStartRun(selectedMode, selectedCrossing, selectedStage, selectedChaos);
+      });
+      root.querySelector('#btn-daily-lb')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        lbMode = selectedMode;
+        loadDailyBoard(lbMode, true);
+        setScreen('leaderboard');
       });
       root.querySelector('#btn-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -355,24 +400,67 @@ export function createScreenController(
         const score = runSummary?.score ?? state.score;
         const maxFlow = runSummary?.maxFlow ?? state.maxFlow;
         const isNewBest = Boolean(runSummary?.isNewBest);
-        const dateLabel = state.crossingId === 'daily' ? ` · ${getDailyDateKey()}` : '';
+        const dateKey = getDailyDateKey();
+        const isDaily = state.crossingId === 'daily';
+        const dateLabel = isDaily ? ` · ${dateKey}` : '';
         const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · ⚡×${maxFlow} · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
+
+        if (isDaily) {
+          loadDailyBoard(state.mode);
+        }
+
+        const lbRowsHtml = lbLoading
+          ? `<div class="tobi-lb-empty">Loading today’s standings…</div>`
+          : lbOffline
+            ? `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`
+            : lbEntries.length === 0
+              ? `<div class="tobi-lb-empty">No scores posted yet today — claim #1!</div>`
+              : lbEntries
+                  .slice(0, 5)
+                  .map(
+                    (entry, idx) => `
+                  <div class="tobi-lb-row ${save.playerName && entry.name === save.playerName ? 'me' : ''}">
+                    <span class="tobi-lb-rank">#${idx + 1}</span>
+                    <span class="tobi-lb-name">${entry.name}</span>
+                    <span class="tobi-lb-meta">${entry.stones} stones · ${entry.score.toLocaleString()}</span>
+                  </div>`
+                  )
+                  .join('');
+
+        const dailyBoardHtml = isDaily
+          ? `
+            <div class="tobi-lb-box">
+              <div class="tobi-lb-header">DAILY STANDINGS · ${MODE_LABELS[state.mode].title.toUpperCase()}</div>
+              ${lbRowsHtml}
+              ${
+                lbSubmittedRank !== null
+                  ? `<div class="tobi-lb-posted">POSTED! RANK #${lbSubmittedRank} TODAY</div>`
+                  : stones >= 1
+                    ? `<form class="tobi-lb-form" id="daily-lb-form">
+                        <input class="tobi-lb-input" id="daily-lb-name" type="text" maxlength="14" placeholder="YOUR NAME" value="${save.playerName}" autocomplete="off" />
+                        <button class="tobi-btn active" type="submit" id="btn-post-score" ${lbSubmitting ? 'disabled' : ''}>${lbSubmitting ? 'POSTING…' : 'POST'}</button>
+                      </form>`
+                    : ''
+              }
+            </div>`
+          : '';
 
         root.innerHTML = `
           <div class="tobi-overlay" data-screen="results">
             <div class="tobi-card" style="max-width:480px;">
               <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</div>
-              <h2 style="margin:0 0 12px;font-size:30px;font-weight:900;">
+              <h2 style="margin:0 0 10px;font-size:26px;font-weight:900;">
                 ${isNewBest ? 'NEW PERSONAL BEST!' : 'RUN COMPLETE'}
               </h2>
-              <div class="tobi-row" style="gap:10px;margin-bottom:18px;">
+              <div class="tobi-row" style="gap:8px;margin-bottom:12px;">
                 <div class="tobi-pill">${stones} STONES</div>
                 <div class="tobi-pill">⛩️ ×${milestones}</div>
-                <div class="tobi-pill">SCORE ${score.toLocaleString()}</div>
+                <div class="tobi-pill">${score.toLocaleString()} PTS</div>
               </div>
+              ${dailyBoardHtml}
               <div class="tobi-row">
                 <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
-                <button class="tobi-btn secondary" id="btn-share-res">SHARE RESULT</button>
+                <button class="tobi-btn secondary" id="btn-share-res">SHARE</button>
                 <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
               </div>
             </div>
@@ -389,6 +477,35 @@ export function createScreenController(
           } else {
             btn.textContent = 'COPIED!';
           }
+        });
+        const nameInput = root.querySelector<HTMLInputElement>('#daily-lb-name');
+        nameInput?.addEventListener('keydown', (e) => e.stopPropagation());
+        nameInput?.addEventListener('keyup', (e) => e.stopPropagation());
+        root.querySelector<HTMLFormElement>('#daily-lb-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (lbSubmitting) return;
+          const rawName = (nameInput?.value ?? '').trim() || 'RUNNER';
+          callbacks.onSetPlayerName(rawName);
+          lbSubmitting = true;
+          lastRenderedKey = '';
+          void submitDailyScore({
+            date: dateKey,
+            mode: state.mode,
+            name: rawName,
+            stones,
+            score,
+            milestones,
+          }).then((res) => {
+            lbSubmitting = false;
+            if (res.ok) {
+              lbEntries = res.entries;
+              lbSubmittedRank = res.rank ?? 1;
+              lbOffline = false;
+            } else {
+              lbOffline = Boolean(res.offline);
+            }
+            lastRenderedKey = '';
+          });
         });
         return;
       }
@@ -569,6 +686,64 @@ export function createScreenController(
         lastRenderedKey = '';
       });
       root.querySelector('#btn-close-howto')?.addEventListener('click', () => closeHowTo());
+      return;
+    }
+
+    if (screen === 'leaderboard') {
+      const dateKey = getDailyDateKey();
+      const modeTabs = (['flow', 'stride', 'twister'] as GameMode[])
+        .map(
+          (m) =>
+            `<button class="tobi-btn ${lbMode === m ? 'active' : 'secondary'}" data-lb-mode="${m}">${MODE_LABELS[m].title}</button>`
+        )
+        .join('');
+
+      const rowsHtml = lbLoading
+        ? `<div class="tobi-lb-empty">Loading today’s standings…</div>`
+        : lbOffline
+          ? `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`
+          : lbEntries.length === 0
+            ? `<div class="tobi-lb-empty">No scores posted yet for ${dateKey}. Run Daily River to claim #1!</div>`
+            : lbEntries
+                .map(
+                  (entry, idx) => `
+                <div class="tobi-lb-row ${save.playerName && entry.name === save.playerName ? 'me' : ''}">
+                  <span class="tobi-lb-rank">#${idx + 1}</span>
+                  <span class="tobi-lb-name">${entry.name}</span>
+                  <span class="tobi-lb-meta">${entry.stones} stones · ${entry.score.toLocaleString()}</span>
+                </div>`
+                )
+                .join('');
+
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="leaderboard">
+          <div class="tobi-card" style="max-width:480px;">
+            <div class="tobi-tagline" style="margin-bottom:4px;">DAILY RIVER · ${dateKey}</div>
+            <h2 class="tobi-card-title" style="margin-bottom:8px;">TOP SCORES</h2>
+            <div class="tobi-row" style="margin:6px 0 10px;">${modeTabs}</div>
+            <div class="tobi-lb-box">${rowsHtml}</div>
+            <div class="tobi-row" style="margin-top:12px;">
+              <button class="tobi-btn primary-glow" id="btn-lb-play">PLAY DAILY</button>
+              <button class="tobi-btn secondary" id="btn-lb-back">BACK</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll<HTMLButtonElement>('[data-lb-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          lbMode = btn.dataset.lbMode as GameMode;
+          loadDailyBoard(lbMode, true);
+        });
+      });
+      root.querySelector('#btn-lb-play')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        const playMode = lbMode === 'twister' && !save.twisterUnlocked ? 'flow' : lbMode;
+        callbacks.onStartRun(playMode, 'daily', 1, selectedChaos);
+      });
+      root.querySelector('#btn-lb-back')?.addEventListener('click', () => {
+        setScreen('hub');
+      });
     }
   };
 
@@ -620,7 +795,7 @@ export function createScreenController(
     }
 
     if (screen !== 'playing') {
-      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
+      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${save.playerName}|${lbMode}|${lbLoading}|${lbOffline}|${lbSubmitting}|${lbSubmittedRank}|${lbEntries.length}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
         lastRenderedKey = key;
         renderStaticScreen(save, state);
@@ -680,11 +855,12 @@ export function createScreenController(
       } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
         tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build Flow`;
         pulseSlot = nextStone.slot;
-      } else if (curStone?.type === 'echo' && state.echoRemaining > 0 && !save.onboarding.seenEcho) {
-        tip = `Echo (×2) — ${verb.toLowerCase()} [${getGlyph(curStone.slot)}] once more!`;
-        pulseSlot = curStone.slot;
+      } else if (nextStone.type === 'echo' && state.mode !== 'twister' && state.echoRemaining > 0 && !save.onboarding.seenEcho) {
+        tip = `Echo primed! ${verb} [${getGlyph(nextStone.slot)}] once more to leap!`;
+        pulseSlot = nextStone.slot;
       } else if (nextStone.type === 'echo' && state.mode !== 'twister' && !save.onboarding.seenEcho) {
-        tip = `Echo Stone (×2) ahead — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] twice in rhythm`;
+        tip = `Echo Stone (×2) ahead — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] twice to leap onto it`;
+        pulseSlot = nextStone.slot;
       } else if (nextStone.type === 'sinker' && !save.onboarding.seenSinker) {
         tip = `Cracked Stone ahead — it sinks if you hesitate, keep moving!`;
       } else if (nextStone.type === 'mist' && !save.onboarding.seenMist) {
@@ -827,6 +1003,9 @@ export function createScreenController(
     setScreen,
     setRunSummary: (summary) => {
       runSummary = summary;
+      lbSubmittedRank = null;
+      lbSubmitting = false;
+      lbLoadedKey = '';
       lastRenderedKey = '';
     },
     openSettingsFrom,

@@ -1185,7 +1185,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       let accent: GlyphAccent = 'neutral';
       if (isMistVeiled) {
         accent = 'mist';
-      } else if (sv.node.type === 'echo' && state.mode !== 'twister' && (!isCurrentStone || state.echoRemaining > 0)) {
+      } else if (
+        sv.node.type === 'echo' &&
+        state.mode !== 'twister' &&
+        sv.node.index >= state.stonesCrossed &&
+        !(isNextStone && state.echoRemaining > 0)
+      ) {
         accent = 'echo';
       } else if (isNextStone) {
         accent = sv.node.isShortcut ? 'shortcut' : state.mode === 'stride' ? sv.node.side : 'active';
