@@ -30,6 +30,7 @@ export type ScreenName =
   | 'results'
   | 'settings'
   | 'howto'
+  | 'credits'
   | 'leaderboard';
 
 export interface ScreenCallbacks {
@@ -54,6 +55,7 @@ export interface RunSummaryMeta {
   score: number;
   maxFlow: number;
   dailyDateKey?: string;
+  usedExtendedWobble?: boolean;
   completedGoalLabels?: string[];
 }
 
@@ -243,6 +245,7 @@ export function createScreenController(
               <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
+              <button class="tobi-btn secondary" id="btn-title-credits">CREDITS</button>
             </div>
           </div>
         </div>
@@ -258,6 +261,33 @@ export function createScreenController(
       root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         openSettingsFrom('title');
+      });
+      root.querySelector('#btn-title-credits')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        setScreen('credits');
+      });
+      return;
+    }
+
+    if (screen === 'credits') {
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="credits">
+          <div class="tobi-card" style="max-width:440px;">
+            <div class="tobi-card-brand" style="margin-bottom:8px;">
+              ${WORDMARK_EMBLEM_SVG}
+              <h2 class="tobi-card-title">CREDITS</h2>
+            </div>
+            <p class="tobi-credits-line" style="font-size:16px;font-weight:700;color:var(--stone-ink);margin:14px 0 22px;line-height:1.5;">
+              Designed, Developed, Music by Mikey Lambo
+            </p>
+            <div class="tobi-row" style="margin:0;">
+              <button class="tobi-btn primary-glow" id="btn-credits-back">BACK</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#btn-credits-back')?.addEventListener('click', () => {
+        setScreen('title');
       });
       return;
     }
@@ -333,7 +363,9 @@ export function createScreenController(
           ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
                Full Keyboard Mode: ${selectedChaos ? 'ON' : 'OFF'}
              </button>`
-          : '';
+          : `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;padding:7px 14px;font-size:11px;" title="Reach 30 stones in Endless or Daily to unlock">
+               ${ICON_LOCK_SVG} Full Keyboard (30)
+             </button>`;
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
@@ -482,20 +514,23 @@ export function createScreenController(
         const lbRowsHtml = renderLbRowsMarkup(save.playerName, 5, 'No scores posted yet today — claim #1!');
         const inputVal = draftPlayerName !== null ? draftPlayerName : save.playerName;
 
+        const usedAssist = Boolean(runSummary?.usedExtendedWobble || save.settings.extendedWobble);
         const dailyBoardHtml = isDaily
           ? `
             <div class="tobi-lb-box">
               <div class="tobi-lb-header">DAILY STANDINGS · ${MODE_LABELS[state.mode].title.toUpperCase()}</div>
               <div id="daily-lb-rows">${lbRowsHtml}</div>
               ${
-                lbSubmittedRank !== null
-                  ? `<div class="tobi-lb-posted">POSTED! RANK #${lbSubmittedRank} TODAY</div>`
-                  : stones >= 1
-                    ? `<form class="tobi-lb-form" id="daily-lb-form">
-                        <input class="tobi-lb-input" id="daily-lb-name" type="text" maxlength="14" placeholder="YOUR NAME" value="${inputVal}" autocomplete="off" />
-                        <button class="tobi-btn active" type="submit" id="btn-post-score" ${lbSubmitting ? 'disabled' : ''}>${lbSubmitting ? 'POSTING…' : 'POST'}</button>
-                      </form>`
-                    : ''
+                usedAssist
+                  ? `<div class="tobi-lb-empty" id="daily-lb-assist-note">Extended Wobble active — practice run (turn off in Settings to post).</div>`
+                  : lbSubmittedRank !== null
+                    ? `<div class="tobi-lb-posted">POSTED! RANK #${lbSubmittedRank} TODAY</div>`
+                    : stones >= 1
+                      ? `<form class="tobi-lb-form" id="daily-lb-form">
+                          <input class="tobi-lb-input" id="daily-lb-name" type="text" maxlength="14" placeholder="YOUR NAME" value="${inputVal}" autocomplete="off" />
+                          <button class="tobi-btn active" type="submit" id="btn-post-score" ${lbSubmitting ? 'disabled' : ''}>${lbSubmitting ? 'POSTING…' : 'POST'}</button>
+                        </form>`
+                      : ''
               }
             </div>`
           : '';
@@ -777,9 +812,13 @@ export function createScreenController(
           <div style="font-size:11px;color:#e06238;text-transform:uppercase;letter-spacing:0.1em;">Keep Your Balance</div>
           <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">A misstep makes you wobble. Don't mash—pause a beat and hit the right symbol cleanly to recover.</div>
         </div>
+        <div class="tobi-setting-row" style="display:block;">
+          <div style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">Torii Gates &amp; Current</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Cross a Torii gate every 25 stones to ascend into floating sky-stones. Past Stone 25, a chasing current rises behind you—don’t linger.</div>
+        </div>
         <div class="tobi-setting-row" style="display:block;border-bottom:none;">
-          <div style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">Torii Gates</div>
-          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Cross a Torii gate every 25 stones to ascend from sunlit water into floating sky-stones.</div>
+          <div style="font-size:11px;color:#d97706;text-transform:uppercase;letter-spacing:0.1em;">Lanterns &amp; Spirit Surge</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Reach fading Golden Lanterns for bonus points. Hold Flow ×4 for 10 clean stones to trigger <strong>Spirit Surge (×2 score)</strong>.</div>
         </div>
       `;
 

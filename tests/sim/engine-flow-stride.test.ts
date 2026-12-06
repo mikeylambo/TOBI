@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createGameEngine } from '../../src/sim/engine';
-import { ALL_STANDARD_SLOTS } from '../../src/sim/crossings';
+import { ALL_STANDARD_SLOTS, LEFT_CHAOS_SLOTS, RIGHT_CHAOS_SLOTS } from '../../src/sim/crossings';
 import type { InputFrame, LogicalSlot, StoneNode } from '../../src/sim/types';
 
 function emptyInput(overrides: Partial<InputFrame> = {}): InputFrame {
@@ -168,5 +168,34 @@ describe('GameEngine — Flow & Stride modes', () => {
     // Advance 6 more frames; buffered jump to stone1 should launch automatically
     for (let i = 0; i < 6; i++) engine.step(emptyInput());
     expect(engine.getState().targetStoneId).toBe(stone1.id);
+  });
+
+  it('Stride + Full Keyboard Mode (chaosKeys) maps left/right stones to left/right keyboard hands cleanly', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'stride', seed: 5555, chaosKeys: true });
+    const leftSet = new Set<LogicalSlot>(LEFT_CHAOS_SLOTS);
+    const rightSet = new Set<LogicalSlot>(RIGHT_CHAOS_SLOTS);
+
+    for (const s of engine.getState().graph.stones.slice(0, 20)) {
+      if (s.type === 'chord') continue;
+      if (s.side === 'left') {
+        expect(leftSet.has(s.slot)).toBe(true);
+      } else {
+        expect(rightSet.has(s.slot)).toBe(true);
+      }
+    }
+
+    // Step 6 stones cleanly in Stride + Full Keyboard Mode
+    let guard = 0;
+    while (engine.getState().stonesCrossed < 6 && guard < 600) {
+      guard++;
+      const st = engine.getState();
+      if (st.playerState === 'BankIdle' || st.playerState === 'Grounded') {
+        const next = getNextStones(engine)[0];
+        engine.step(emptyInput({ justPressed: [next.slot] }));
+      } else {
+        engine.step(emptyInput());
+      }
+    }
+    expect(engine.getState().stonesCrossed).toBe(6);
   });
 });

@@ -118,6 +118,14 @@ try {
 
   const stepFrames = (page, n) => page.evaluate((f) => window.__GAME.step(f), n);
 
+  const dismissSplash = async (page) => {
+    const btn = page.locator('#btn-splash-start');
+    if (await btn.isVisible().catch(() => false)) {
+      await btn.click();
+      await page.waitForTimeout(150);
+    }
+  };
+
   // =========================================================================
   // CHECK 1: Wrong Input -> Wobble -> Clean Recovery (Normal Keyboard Controls)
   // =========================================================================
@@ -129,6 +137,15 @@ try {
     page.on('pageerror', (e) => pageErrors.push(e.message));
 
     await page.goto('http://127.0.0.1:4181/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#btn-splash-start');
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'rc_splash_start.png') });
+    await dismissSplash(page);
+    await page.waitForSelector('[data-screen="title"]');
+    await page.click('#btn-title-credits');
+    await page.waitForSelector('[data-screen="credits"]');
+    const creditsText = (await page.locator('.tobi-credits-line').textContent())?.trim() ?? '';
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'rc_credits.png') });
+    await page.click('#btn-credits-back');
     await page.waitForSelector('[data-screen="title"]');
     await page.click('#btn-enter');
     await page.waitForSelector('[data-screen="hub"]');
@@ -140,6 +157,12 @@ try {
     await page.keyboard.press(SLOT_TO_KEY[info.nextSlot]);
     await stepFrames(page, 20);
     const onStone0 = await getNextInfo(page);
+
+    // Verify accidental 'r' press mid-run does NOT wipe the active run!
+    await page.keyboard.press('r');
+    await stepFrames(page, 2);
+    const afterMidRunR = await getNextInfo(page);
+    const midRunRSafe = afterMidRunR.stonesCrossed === 1 && afterMidRunR.playerState === 'Grounded';
 
     // Press a guaranteed WRONG key -> Wobbling, then IMMEDIATELY recover before the 450ms wobble timer expires
     const wrongSlot = Object.keys(SLOT_TO_KEY).find((k) => !onStone0.allowed.includes(k));
@@ -164,12 +187,14 @@ try {
 
     report.check1_wobbleRecovery = {
       passed:
+        midRunRSafe &&
         onStone0.playerState === 'Grounded' &&
         wobbling.playerState === 'Wobbling' &&
         recovered.playerState === 'Grounded' &&
         recovered.stonesCrossed === onStone0.stonesCrossed + 1 &&
         recovered.savedCount === 1 &&
         pageErrors.length === 0,
+      midRunRSafe,
       wrongKeyPressed: SLOT_TO_KEY[wrongSlot],
       recoveryKeyPressed: SLOT_TO_KEY[onStone0.nextSlot],
       stateAfterWrongKey: wobbling.playerState,
@@ -180,6 +205,7 @@ try {
       stonesAfter: recovered.stonesCrossed,
       savedCount: recovered.savedCount,
       flowMultiplierAfterRecovery: recovered.flowMultiplier,
+      creditsText,
       pageErrors,
     };
     await ctx.close();
@@ -258,6 +284,7 @@ try {
     });
 
     await page.goto('http://127.0.0.1:4181/', { waitUntil: 'domcontentloaded' });
+    await dismissSplash(page);
     await page.waitForSelector('[data-screen="title"]');
     await page.click('#btn-enter');
     await page.waitForSelector('[data-screen="hub"]');
@@ -511,6 +538,7 @@ try {
     });
 
     await page.goto('http://127.0.0.1:4183/html/123456/index.html', { waitUntil: 'domcontentloaded' });
+    await dismissSplash(page);
     await page.waitForSelector('[data-screen="title"]', { timeout: 8000 });
     await page.click('#btn-enter');
     await page.waitForSelector('[data-screen="hub"]', { timeout: 5000 });
@@ -549,6 +577,7 @@ try {
     const mCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const mPage = await mCtx.newPage();
     await mPage.goto('http://127.0.0.1:4181/?touch=1', { waitUntil: 'domcontentloaded' });
+    await dismissSplash(mPage);
     await mPage.waitForSelector('[data-screen="title"]');
     await mPage.click('#btn-enter');
     await mPage.waitForSelector('[data-screen="hub"]');
