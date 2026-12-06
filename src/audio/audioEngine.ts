@@ -3,7 +3,7 @@ import type { GameState, SimEvent } from '../sim/types';
 export interface AudioEngine {
   unlock(): void;
   handleEvents(events: SimEvent[], state: Readonly<GameState>): void;
-  updatePulse(state: Readonly<GameState>, dt: number): void;
+  updatePulse(state: Readonly<GameState>, dt: number, isMenu?: boolean): void;
   setVolumes(master: number, sfx: number, music: number): void;
   setSuspended(suspended: boolean): void;
 }
@@ -45,9 +45,6 @@ export function createAudioEngine(): AudioEngine {
   let ambientStarted = false;
   let musicAttempted = false;
   let musicLoaded = false;
-  let stemBaseGain: GainNode | null = null;
-  let stemGrooveGain: GainNode | null = null;
-  let stemSoarGain: GainNode | null = null;
 
   let masterVol = 0.85;
   let sfxVol = 0.9;
@@ -90,43 +87,27 @@ export function createAudioEngine(): AudioEngine {
     }
     if (!musicAttempted && ctx && musicGain) {
       musicAttempted = true;
-      void loadAdaptiveOstStems(ctx, musicGain);
+      void loadFullOstTheme(ctx, musicGain, '/audio/ost-theme.m4a');
     }
     return ctx;
   };
 
-  /** Load Mike's 3 synchronized adaptive OST stems (Shadowed Harp - 71 BPM) sample-locked! */
-  const loadAdaptiveOstStems = async (ac: AudioContext, dest: GainNode): Promise<void> => {
-    const urls = ['/audio/ost-base.m4a', '/audio/ost-groove.m4a', '/audio/ost-soar.m4a'];
+  /** Load Mike's full-mix Shadowed Harp OST (71 BPM) cleanly with seamless looping. */
+  const loadFullOstTheme = async (ac: AudioContext, dest: GainNode, url: string): Promise<void> => {
     try {
-      const responses = await Promise.all(urls.map((u) => fetch(u)));
-      if (responses.some((r) => !r.ok || (r.headers.get('content-type') ?? '').includes('text/html'))) {
+      const res = await fetch(url);
+      if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) {
         return;
       }
-      const buffers = await Promise.all(
-        responses.map(async (r) => ac.decodeAudioData(await r.arrayBuffer()))
-      );
-
-      stemBaseGain = ac.createGain();
-      stemGrooveGain = ac.createGain();
-      stemSoarGain = ac.createGain();
-      stemBaseGain.gain.value = 1.0;
-      stemGrooveGain.gain.value = 0.25;
-      stemSoarGain.gain.value = 0.0001;
-
-      const gains = [stemBaseGain, stemGrooveGain, stemSoarGain];
-      const startAt = ac.currentTime + 0.06;
-      for (let i = 0; i < buffers.length; i++) {
-        const src = ac.createBufferSource();
-        src.buffer = buffers[i];
-        src.loop = true;
-        src.connect(gains[i]);
-        gains[i].connect(dest);
-        src.start(startAt);
-      }
+      const buffer = await ac.decodeAudioData(await res.arrayBuffer());
+      const src = ac.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      src.connect(dest);
+      src.start(ac.currentTime + 0.04);
       musicLoaded = true;
     } catch {
-      // Stems unavailable offline — stay cleanly on biome ambience + Foley
+      // OST unavailable offline — stay cleanly on biome ambience + Foley
     }
   };
 
@@ -307,40 +288,26 @@ export function createAudioEngine(): AudioEngine {
     playTone(ac, harmonic * (isShortcut ? 1.5 : 1), isShortcut ? 0.22 : 0.11, 'sine', toneVol, undefined, 0.004);
   };
 
-  const updatePulse = (state: Readonly<GameState>, dt: number): void => {
-    if (!ctx || state.paused) return;
+  const updatePulse = (state: Readonly<GameState>, dt: number, isMenu = false): void => {
+    if (!ctx) return;
+    const now = ctx.currentTime;
 
     // Crossfade river current ↔ high-altitude Cloud Gorge wind smoothly with elevation
-    const skyBlend =
-      state.crossingId === 'cloud'
+    const skyBlend = isMenu
+      ? 0
+      : state.crossingId === 'cloud'
         ? 1
         : Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
-    const now = ctx.currentTime;
     if (riverGain && rapidsGain && windGain) {
       const riverTarget = Math.max(0.0001, (1 - skyBlend * 0.92) * 0.42);
-      const rapidsTarget = Math.max(0.0001, (1 - skyBlend) * (0.14 + state.altitudeTier * 0.04));
+      const rapidsTarget = Math.max(0.0001, (1 - skyBlend) * (0.14 + (isMenu ? 0 : state.altitudeTier * 0.04)));
       const windTarget = Math.max(0.0001, skyBlend * 0.36);
       riverGain.gain.setTargetAtTime(riverTarget, now, 0.25);
       rapidsGain.gain.setTargetAtTime(rapidsTarget, now, 0.25);
       windGain.gain.setTargetAtTime(windTarget, now, 0.25);
     }
 
-    // Smoothly mix the 3 synchronized OST stems with gameplay momentum & altitude
-    if (musicLoaded && stemBaseGain && stemGrooveGain && stemSoarGain) {
-      const activeRun = state.playerState !== 'BankIdle' && state.playerState !== 'Falling';
-      const grooveTarget = activeRun ? 1.0 : state.playerState === 'Falling' ? 0.15 : 0.28;
-      const soarTarget =
-        !activeRun
-          ? 0.0001
-          : state.flowMultiplier >= 3 || state.altitudeTier >= 2
-            ? 1.0
-            : state.flowMultiplier >= 2 || state.altitudeTier >= 1
-              ? 0.55
-              : 0.0001;
-      stemBaseGain.gain.setTargetAtTime(1.0, now, 0.35);
-      stemGrooveGain.gain.setTargetAtTime(grooveTarget, now, 0.35);
-      stemSoarGain.gain.setTargetAtTime(soarTarget, now, 0.55);
-    }
+    if (state.paused || isMenu) return;
 
     // Subtle stone-creak rumble while standing on a Sinker stone
     if (state.playerState === 'Grounded' && state.sinkElapsed > 0.12 && sfxVol > 0.001) {
@@ -447,10 +414,23 @@ export function createAudioEngine(): AudioEngine {
       masterVol = master;
       sfxVol = sfx;
       musicVol = music;
-      if (masterGain) masterGain.gain.value = masterVol;
-      if (sfxGain) sfxGain.gain.value = sfxVol;
-      if (ambienceGain) ambienceGain.gain.value = sfxVol * 0.55;
-      if (musicGain) musicGain.gain.value = musicVol * 0.85;
+      const now = ctx?.currentTime ?? 0;
+      if (masterGain) {
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(masterVol, now);
+      }
+      if (sfxGain) {
+        sfxGain.gain.cancelScheduledValues(now);
+        sfxGain.gain.setValueAtTime(sfxVol, now);
+      }
+      if (ambienceGain) {
+        ambienceGain.gain.cancelScheduledValues(now);
+        ambienceGain.gain.setValueAtTime(sfxVol * 0.55, now);
+      }
+      if (musicGain) {
+        musicGain.gain.cancelScheduledValues(now);
+        musicGain.gain.setValueAtTime(musicVol * 0.85, now);
+      }
     },
     setSuspended: (suspended) => {
       if (!ctx) return;

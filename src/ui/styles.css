@@ -1,7 +1,7 @@
 :root {
-  --font-display: 'Syne', system-ui, sans-serif;
-  --font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-display: 'Unbounded', system-ui, sans-serif;
+  --font-ui: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, monospace;
   --stone-glass: rgba(250, 247, 240, 0.88);
   --stone-glass-strong: rgba(252, 249, 243, 0.94);
   --stone-ink: #141920;
@@ -670,6 +670,10 @@
   animation-delay: calc(var(--stagger, 0) * 85ms);
 }
 
+.tobi-stat-tile.no-anim {
+  animation: none;
+}
+
 .tobi-stat-val {
   font-family: var(--font-mono);
   font-size: 19px;
@@ -845,6 +849,10 @@
   .tobi-tip { bottom: 16px; font-size: 11px; padding: 7px 14px; }
   .tobi-res-heading { font-size: 20px; margin: 0 0 8px; }
   .tobi-stat-tile { padding: 6px 4px; }
-  .tobi-stat-val { font-size: 15px; }
+  .tobi-stat-tile.no-anim {
+  animation: none;
+}
+
+.tobi-stat-val { font-size: 15px; }
   .tobi-res-goal { padding: 5px 10px; margin-bottom: 6px; }
 }

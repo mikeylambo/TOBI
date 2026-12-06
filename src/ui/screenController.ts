@@ -89,10 +89,23 @@ const BIOME_ACCENTS: Record<CrossingId, string> = {
 };
 
 const WORDMARK_EMBLEM_SVG = `
-  <svg width="48" height="48" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+  <svg width="44" height="44" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <ellipse cx="22" cy="46" rx="15" ry="9" fill="#F2EDE2" stroke="#137A8C" stroke-width="3.5"/>
     <ellipse cx="42" cy="30" rx="13" ry="8" fill="#FFFDF8" stroke="#E06238" stroke-width="3.5"/>
     <ellipse cx="28" cy="15" rx="10" ry="6" fill="#FFF7E6" stroke="#E59326" stroke-width="3"/>
+  </svg>
+`;
+
+const HERO_LOGO_SVG = `
+  <svg class="tobi-hero-logo" width="272" height="74" viewBox="0 0 248 68" fill="none" aria-label="TOBI" role="img">
+    <ellipse cx="22" cy="48" rx="14" ry="8" fill="#F2EDE2" stroke="#18A3B8" stroke-width="3.5"/>
+    <ellipse cx="40" cy="31" rx="12" ry="7" fill="#FFFDF8" stroke="#EB643B" stroke-width="3.5"/>
+    <ellipse cx="27" cy="15" rx="9" ry="5.5" fill="#FFF7E6" stroke="#F0A32E" stroke-width="3"/>
+    <path d="M68 18H110V27H94V56H84V27H68V18Z" fill="#FFFDF8"/>
+    <rect x="118" y="18" width="38" height="38" rx="19" stroke="#FFFDF8" stroke-width="10"/>
+    <path d="M168 18H194C202.5 18 208 22.5 208 29C208 33.4 205.4 36.6 201.4 38C206.4 39.4 209.5 43.2 209.5 48.2C209.5 53.5 204.4 56 195 56H168V18ZM178 26.5V34.2H192.5C196 34.2 198 32.8 198 30.3C198 27.9 196 26.5 192.5 26.5H178ZM178 41.5V48H193.5C197.4 48 199.5 46.8 199.5 44.7C199.5 42.6 197.4 41.5 193.5 41.5H178Z" fill="#FFFDF8"/>
+    <rect x="220" y="25" width="11" height="31" rx="5.5" fill="#FFFDF8"/>
+    <circle cx="225.5" cy="15" r="5.5" fill="#EB643B"/>
   </svg>
 `;
 
@@ -122,6 +135,7 @@ export function createScreenController(
   let lbSubmittedRank: number | null = null;
   let lbSubmitting = false;
   let lbMode: GameMode = 'flow';
+  let resultsAnimated = false;
 
   const loadDailyBoard = (mode: GameMode, force = false): void => {
     const date = getDailyDateKey();
@@ -173,34 +187,16 @@ export function createScreenController(
 
   const renderStaticScreen = (save: SaveData, state: Readonly<GameState>): void => {
     if (screen === 'title') {
-      const splashHtml = !splashShown
-        ? `
-          <div class="tobi-splash" aria-hidden="true">
-            <div class="tobi-wordmark-wrap">
-              ${WORDMARK_EMBLEM_SVG}
-              <div class="tobi-wordmark-text">${GAME_TITLE}</div>
-            </div>
-            <div class="tobi-splash-sub">飛び石 · STEPPING STONES</div>
-          </div>
-        `
-        : '';
       splashShown = true;
-
       root.innerHTML = `
-        ${splashHtml}
         <div class="tobi-title-screen" data-screen="title">
           <div class="tobi-hero-header">
             <div class="tobi-wordmark-wrap">
-              ${WORDMARK_EMBLEM_SVG}
-              <h1 class="tobi-wordmark-text">${GAME_TITLE}</h1>
+              ${HERO_LOGO_SVG}
             </div>
-            <div class="tobi-jp-tag">飛び石 · CROSS THE CURRENT</div>
           </div>
           <div class="tobi-hero-dock">
-            <p class="tobi-hero-caption">
-              Step in rhythm. Keep your balance. Reach the sky.
-            </p>
-            <div class="tobi-row" style="margin:4px 0 0;">
+            <div class="tobi-row" style="margin:0;">
               <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
@@ -490,16 +486,16 @@ export function createScreenController(
                 ${isNewBest ? '★ NEW PERSONAL BEST! ★' : 'RUN COMPLETE'}
               </h2>
               <div class="tobi-res-stats">
-                <div class="tobi-stat-tile" style="--stagger:0">
-                  <div class="tobi-stat-val" data-count-to="${stones}">0</div>
+                <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:0">
+                  <div class="tobi-stat-val" data-count-to="${stones}">${resultsAnimated ? stones.toLocaleString() : '0'}</div>
                   <div class="tobi-stat-lbl">STONES</div>
                 </div>
-                <div class="tobi-stat-tile" style="--stagger:1">
+                <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:1">
                   <div class="tobi-stat-val">⛩️ ×${milestones}</div>
                   <div class="tobi-stat-lbl">TORII GATES</div>
                 </div>
-                <div class="tobi-stat-tile" style="--stagger:2">
-                  <div class="tobi-stat-val" data-count-to="${score}">0</div>
+                <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:2">
+                  <div class="tobi-stat-val" data-count-to="${score}">${resultsAnimated ? score.toLocaleString() : '0'}</div>
                   <div class="tobi-stat-lbl">SCORE</div>
                 </div>
               </div>
@@ -514,23 +510,26 @@ export function createScreenController(
           </div>
         `;
 
-        // Smooth ease-out count-up animation for Stones & Score tiles
-        root.querySelectorAll<HTMLElement>('[data-count-to]').forEach((el) => {
-          const target = Number(el.dataset.countTo) || 0;
-          if (target <= 0 || save.settings.reducedMotion) {
-            el.textContent = target.toLocaleString();
-            return;
-          }
-          const startTs = performance.now();
-          const dur = 520;
-          const tick = (now: number) => {
-            const p = Math.min(1, (now - startTs) / dur);
-            const eased = 1 - Math.pow(1 - p, 3);
-            el.textContent = Math.round(target * eased).toLocaleString();
-            if (p < 1) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
+        // Smooth ease-out count-up animation (runs once per run so leaderboard refresh never flickers)
+        if (!resultsAnimated) {
+          resultsAnimated = true;
+          root.querySelectorAll<HTMLElement>('[data-count-to]').forEach((el) => {
+            const target = Number(el.dataset.countTo) || 0;
+            if (target <= 0 || save.settings.reducedMotion) {
+              el.textContent = target.toLocaleString();
+              return;
+            }
+            const startTs = performance.now();
+            const dur = 520;
+            const tick = (now: number) => {
+              const p = Math.min(1, (now - startTs) / dur);
+              const eased = 1 - Math.pow(1 - p, 3);
+              el.textContent = Math.round(target * eased).toLocaleString();
+              if (p < 1) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+        }
         root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
         root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
         root.querySelector('#btn-share-res')?.addEventListener('click', (e) => {
@@ -1071,6 +1070,7 @@ export function createScreenController(
       lbSubmittedRank = null;
       lbSubmitting = false;
       lbLoadedKey = '';
+      resultsAnimated = false;
       lastRenderedKey = '';
     },
     openSettingsFrom,

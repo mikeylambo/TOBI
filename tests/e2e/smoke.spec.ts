@@ -73,7 +73,7 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   await stepFrames(22);
   expect((await getNextInfo()).playerState).toBe('Grounded');
 
-  // 3. Trigger Panic-Mash Splash → Auto-Reset to BankIdle
+  // 3. Trigger Panic-Mash Splash → Run Complete (New PB) → Play Again
   info = await getNextInfo();
   const wrong2 = Object.keys(SLOT_TO_KEY).find((k) => !info.allowed.includes(k))!;
   await page.keyboard.press(SLOT_TO_KEY[wrong2]);
@@ -82,27 +82,14 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   await stepFrames(2);
   expect((await getNextInfo()).playerState).toBe('Falling');
 
-  // Wait past SPLASH_RESET_DELAY (0.75s = 45 frames)
-  await stepFrames(50);
-  expect((await getNextInfo()).playerState).toBe('BankIdle');
+  // Wait past Run Summary threshold (1.15s = 69 frames)
+  await stepFrames(75);
+  await expect(page.locator('[data-screen="results"]')).toBeVisible({ timeout: 5000 });
+  await expect(page.locator('.tobi-res-heading')).toContainText('NEW PERSONAL BEST');
 
-  // 4. Complete the entire Calm Ford crossing cleanly
-  for (let i = 0; i < 30; i++) {
-    info = await getNextInfo();
-    if (info.playerState === 'Cleared') break;
-    if (info.nextSlot) {
-      await page.keyboard.press(SLOT_TO_KEY[info.nextSlot]);
-      await stepFrames(22);
-    }
-  }
-
-  expect((await getNextInfo()).playerState).toBe('Cleared');
-  // Advance past the 1.35s victory leap + Torii celebration window
-  await stepFrames(85);
-  await expect(page.locator('[data-screen="results"]')).toBeVisible();
-
-  // 5. Click Retry and confirm clean reset
+  // 4. Click Play Again and confirm clean reset into a fresh Endless Ascent run
   await page.click('#btn-retry-res');
+  await stepFrames(1);
   await expect(page.locator('[data-screen="playing"]')).toBeVisible();
   expect((await getNextInfo()).playerState).toBe('BankIdle');
 
