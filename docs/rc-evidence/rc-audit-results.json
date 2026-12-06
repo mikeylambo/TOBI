@@ -1,15 +1,16 @@
 {
-  "auditedAt": "2026-12-06T18:04:28.021Z",
+  "auditedAt": "2026-12-06T19:00:55.421Z",
   "commits": {
-    "main": "94f159d",
-    "ytPlayable": "61d81fa"
+    "main": "923f614",
+    "ytPlayable": "428b3da"
   },
   "check1_wobbleRecovery": {
     "passed": true,
+    "midRunRSafe": true,
     "wrongKeyPressed": "a",
-    "recoveryKeyPressed": "d",
+    "recoveryKeyPressed": ";",
     "stateAfterWrongKey": "Wobbling",
-    "wobbleTip": "Steady — press [D] cleanly to recover",
+    "wobbleTip": "Steady — press [;] cleanly to recover",
     "calloutDuringRecovery": "COMPOSED!",
     "stateAfterRecovery": "Grounded",
     "stonesBefore": 1,
@@ -54,7 +55,7 @@
   "check3_channels": {
     "publicWeb_vercel": {
       "artifact": "dist/ (deployed via Vercel from main)",
-      "commit": "94f159d",
+      "commit": "923f614",
       "liveUrl": "https://tobi-weld.vercel.app",
       "liveHomeStatus": 200,
       "liveApiStatus": 200,
@@ -64,8 +65,8 @@
     },
     "youtubePlayables_zip": {
       "artifact": "tobi-yt-playable.zip",
-      "zipSizeBytes": 5542569,
-      "commit": "61d81fa",
+      "zipSizeBytes": 5543100,
+      "commit": "428b3da",
       "bootedDirectToPlaying": true,
       "stonesBefore": 0,
       "stonesAfter": 1,
@@ -84,8 +85,8 @@
     },
     "itchIo_zip": {
       "artifact": "tobi-itch.zip",
-      "zipSizeBytes": 5542964,
-      "commit": "94f159d",
+      "zipSizeBytes": 5543207,
+      "commit": "923f614",
       "bootedUnderSubpath": true,
       "stonesBefore": 0,
       "stonesAfter": 1,
