@@ -308,7 +308,6 @@ export function createScreenController(
               </div>
               <button class="tobi-btn secondary" id="btn-menu-howto" style="padding:7px 14px;font-size:11px;">HOW TO</button>
             </div>
-            <div style="font-size:13px;color:#57606a;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
             <div class="tobi-grid">${crossingCards}</div>
             ${stagePickerHtml}
