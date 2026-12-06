@@ -275,7 +275,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       if (
         (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
         stAfter.playerState === 'Falling' &&
-        stAfter.splashTimer >= 0.55 &&
+        stAfter.splashTimer >= 1.15 &&
         (stAfter.stonesCrossed >= minStonesForSummary || stAfter.stonesCrossed > runStartPbStones)
       ) {
         screenController.setRunSummary({

@@ -269,20 +269,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   waterMesh.position.set(0, -0.32, 60);
   scene.add(waterMesh);
 
-  // Clouds layer (for Cloud Crossing & Endless sky tiers)
+  // Sea-of-clouds floor strictly BELOW the stepping stones (never obstructs camera or stones!)
   const cloudGroup = new THREE.Group();
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xfff8ef,
     roughness: 0.92,
     flatShading: true,
+    transparent: true,
+    opacity: 0.88,
   });
   for (let i = 0; i < 28; i++) {
     const puff = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.5 + (i % 3) * 0.75, 0),
+      new THREE.DodecahedronGeometry(1.4 + (i % 3) * 0.65, 0),
       cloudMat
     );
-    puff.scale.set(2.1, 0.55, 1.4);
-    puff.position.set(((i * 7.7) % 30) - 15, 5.4 + (i % 4) * 0.7, i * 4.2 - 6);
+    puff.scale.set(2.3, 0.48, 1.5);
+    const side = i % 2 === 0 ? 1 : -1;
+    // Keep center stone corridor clear; lower sea-of-clouds sits 4.2m–6.4m beneath stones
+    const xPos = i % 3 === 0 ? ((i * 5.3) % 10) - 5 : side * (6.2 + ((i * 2.9) % 10));
+    const yPos = i % 3 === 0 ? -4.8 - (i % 3) * 0.6 : -3.4 - (i % 4) * 0.65;
+    puff.position.set(xPos, yPos, i * 4.2 - 12);
     cloudGroup.add(puff);
   }
   cloudGroup.visible = false;
@@ -994,23 +1000,33 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
   const spawnSplashPlume = (x: number, y: number, z: number, isSky: boolean): void => {
     const color = isSky ? 0xfff8ef : 0xe4fbff;
-    spawnRing(x, y, z, color, isSky ? 3.2 : 2.6, 0.65);
-    const count = isSky ? 12 : 16;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+    // Triple concentric impact ripples for dramatic splash weight
+    spawnRing(x, y, z, color, isSky ? 3.8 : 3.4, 0.75);
+    spawnRing(x, y + 0.04, z, 0xffffff, isSky ? 2.6 : 2.3, 0.55);
+    spawnRing(x, y - 0.02, z, isSky ? 0xffdfb0 : 0x7ce8f5, isSky ? 4.6 : 4.4, 1.05);
+
+    const count = isSky ? 20 : 32;
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
     const geo = isSky ? sharedSkyParticleGeo : sharedParticleGeo;
     for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
-      const spd = 1.4 + Math.random() * 2.2;
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+      const isGeyser = i < count * 0.4;
+      const spd = isGeyser ? 0.6 + Math.random() * 1.4 : 1.8 + Math.random() * 2.8;
       const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y + 0.1, z);
+      m.scale.setScalar(isGeyser ? 1.25 : 0.95);
+      m.position.set(x, y + 0.12, z);
       vfxGroup.add(m);
       particles.push({
         mesh: m,
         vx: Math.cos(ang) * spd,
-        vy: isSky ? 1.8 + Math.random() * 1.8 : 3.2 + Math.random() * 2.8,
+        vy: isSky
+          ? 2.4 + Math.random() * 2.6
+          : isGeyser
+            ? 5.2 + Math.random() * 3.8
+            : 3.2 + Math.random() * 2.8,
         vz: Math.sin(ang) * spd,
         age: 0,
-        maxAge: 0.55 + Math.random() * 0.25,
+        maxAge: 0.72 + Math.random() * 0.42,
       });
     }
   };
@@ -1115,7 +1131,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         const sv = stoneVisuals.get(ev.stoneId);
         if (sv) spawnRing(sv.node.x, sv.node.y, sv.node.z, 0xffffff, 2.4, 0.48);
       } else if (ev.type === 'SPLASH') {
-        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.28);
+        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.44);
         spawnSplashPlume(ev.x, ev.y, ev.z, ev.isSky);
       } else if (ev.type === 'VICTORY_LAND') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.16);
@@ -1243,6 +1259,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
 
     if (cloudGroup.visible) {
+      cloudGroup.position.y = Math.max(4, state.playerY);
       cloudGroup.position.z = Math.floor(state.playerZ / 16) * 16;
       for (let i = 0; i < cloudGroup.children.length; i++) {
         cloudGroup.children[i].position.x += Math.sin(elapsedRenderTime * 0.4 + i) * dt * 0.12;
@@ -1373,8 +1390,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     let targetCamX: number;
     let targetCamY: number;
     let targetCamZ: number;
+    const camPlayerY = state.playerState === 'Falling' ? Math.max(state.arcStartY - 0.3, state.playerY) : state.playerY;
     let lookX = state.playerX * 0.35;
-    let lookY = state.playerY + (isPortrait ? -0.4 : 0.3);
+    let lookY = camPlayerY + (isPortrait ? -0.4 : 0.3);
     let lookZ = state.playerZ + (isPortrait ? 3.2 : 3.6);
 
     if (state.playerState === 'Cleared') {
@@ -1389,7 +1407,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     } else {
       const leadZ = state.playerZ + (isPortrait ? 1.8 : 2.2);
       targetCamX = state.playerX * 0.45 + (isPortrait ? 1.4 : 2.2);
-      targetCamY = state.playerY + (isPortrait ? 10.6 : 9.4);
+      targetCamY = camPlayerY + (isPortrait ? 10.6 : 9.4);
       targetCamZ = leadZ - (isPortrait ? 10.2 : 9.2);
       lookZ = leadZ + 1.4;
     }
