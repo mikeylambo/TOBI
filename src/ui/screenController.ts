@@ -902,9 +902,6 @@ export function createScreenController(
       } else if (ev.type === 'MILESTONE_GATE') {
         calloutText = `TORII GATE ${ev.gateIndex}!`;
         calloutTimer = 1.1;
-      } else if (ev.type === 'SPLASH' && ev.reason === 'current_swept') {
-        calloutText = 'SWEPT AWAY!';
-        calloutTimer = 0.95;
       } else if (ev.type === 'VICTORY_LAND') {
         calloutText = 'CROSSED!!';
         calloutTimer = 1.2;
