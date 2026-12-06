@@ -17,6 +17,7 @@ import type {
   GameState,
   InputDevice,
   LogicalSlot,
+  MenuNavDir,
   SimEvent,
   StandardSlot,
 } from '../sim/types';
@@ -54,6 +55,7 @@ export interface RunSummaryMeta {
   milestones: number;
   score: number;
   maxFlow: number;
+  maxCleanStreak?: number;
   dailyDateKey?: string;
   usedExtendedWobble?: boolean;
   completedGoalLabels?: string[];
@@ -71,6 +73,9 @@ export interface ScreenController {
   getSelection(): { mode: GameMode; crossingId: CrossingId; stage: number; chaosKeys: boolean };
   cycleMode(delta: number): void;
   cycleCrossing(delta: number): void;
+  navigateMenu(dir: MenuNavDir): void;
+  activateFocused(): boolean;
+  handleBack(): boolean;
   clearDisconnectBanner(): void;
   update(
     state: Readonly<GameState>,
@@ -139,6 +144,8 @@ export function createScreenController(
   let selectedStage = 1;
   let selectedChaos = false;
   let lastRenderedKey = '';
+  let lastRenderedScreen: ScreenName | null = null;
+  let focusedIndex = -1;
   let calloutText = '';
   let calloutTimer = 0;
   let postSplashTip = '';
@@ -500,12 +507,12 @@ export function createScreenController(
         const stones = runSummary?.stones ?? state.stonesCrossed;
         const milestones = runSummary?.milestones ?? state.milestonesCleared;
         const score = runSummary?.score ?? state.score;
-        const maxFlow = runSummary?.maxFlow ?? state.maxFlow;
+        const bestStreak = runSummary?.maxCleanStreak ?? state.maxCleanStreak;
         const isNewBest = Boolean(runSummary?.isNewBest);
         const dateKey = runSummary?.dailyDateKey ?? getDailyDateKey();
         const isDaily = state.crossingId === 'daily';
         const dateLabel = isDaily ? ` · ${dateKey}` : '';
-        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · ⚡×${maxFlow} · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
+        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · 🔥${bestStreak} streak · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
 
         if (isDaily) {
           loadDailyBoard(state.mode, false, dateKey, save.playerName);
@@ -564,7 +571,7 @@ export function createScreenController(
           : `<div class="tobi-res-goal">
                <div class="tobi-res-goal-row">
                  <span>Next Torii Gate in <strong>${nextGateIn}</strong> stones</span>
-                 <span>Max Flow <strong>×${maxFlow}</strong></span>
+                 <span>Best Streak <strong>${bestStreak}</strong></span>
                </div>
                <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
              </div>`;
@@ -818,7 +825,7 @@ export function createScreenController(
         </div>
         <div class="tobi-setting-row" style="display:block;border-bottom:none;">
           <div style="font-size:11px;color:#d97706;text-transform:uppercase;letter-spacing:0.1em;">Lanterns &amp; Spirit Surge</div>
-          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Reach fading Golden Lanterns for bonus points. Hold Flow ×4 for 10 clean stones to trigger <strong>Spirit Surge (×2 score)</strong>.</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Reach fading Golden Lanterns for bonus points. Chain 15 clean stones without wobbling to ignite <strong>Spirit Surge (×2 score)</strong>.</div>
         </div>
       `;
 
@@ -964,9 +971,6 @@ export function createScreenController(
         if (ev.isShortcut) {
           calloutText = 'SHORTCUT!';
           calloutTimer = 0.75;
-        } else if (ev.flowMultiplier === 4) {
-          calloutText = 'FLOW ×4!';
-          calloutTimer = 0.65;
         }
       } else if (ev.type === 'SPLASH' && !save.onboarding.recoveredWobble) {
         if (ev.reason === 'mash') {
@@ -1000,8 +1004,16 @@ export function createScreenController(
           : `${lbMode}|${lbLoading}|${lbOffline}|${lbSubmitting}|${lbSubmittedRank}|${lbEntries.length}`;
       const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${save.selectedScarf}|${save.completedGoalIds.length}|${save.playerName}|${lbKeyPart}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
+        const sameScreen = screen === lastRenderedScreen;
         lastRenderedKey = key;
+        lastRenderedScreen = screen;
         renderStaticScreen(save, state);
+        if (sameScreen) {
+          root.querySelectorAll('.tobi-card').forEach((el) => el.classList.add('no-enter'));
+        } else {
+          focusedIndex = -1;
+        }
+        applyFocusRing();
       }
       return;
     }
@@ -1062,7 +1074,7 @@ export function createScreenController(
         tip = `Nice! ${verb} [${getGlyph(nextStone.slot)}] to keep your rhythm`;
         pulseSlots.add(nextStone.slot);
       } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
-        tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build Flow`;
+        tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build your rhythm`;
         pulseSlots.add(nextStone.slot);
       } else if (nextStone.type === 'chord' && nextStone.chordSlot && !save.onboarding.seenChord) {
         tip = `Chord Stone — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] + [${getGlyph(nextStone.chordSlot)}] together!`;
@@ -1204,6 +1216,122 @@ export function createScreenController(
 
   const MODES_ORDER: GameMode[] = ['flow', 'stride', 'twister'];
 
+  const DEFAULT_FOCUS_ID: Partial<Record<ScreenName, string>> = {
+    title: 'btn-enter',
+    hub: 'btn-start',
+    paused: 'btn-resume',
+    results: 'btn-retry-res',
+    settings: 'btn-back-hub',
+    howto: 'btn-close-howto',
+    credits: 'btn-credits-back',
+    leaderboard: 'btn-lb-back',
+  };
+
+  const getFocusables = (): HTMLElement[] => {
+    const els = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), .tobi-crossing-card, input[type="range"]:not([disabled]), input[type="text"]:not([disabled])'
+      )
+    );
+    return els.filter((el) => el.offsetParent !== null);
+  };
+
+  const applyFocusRing = (): void => {
+    root.querySelectorAll('.tobi-gp-focus').forEach((el) => el.classList.remove('tobi-gp-focus'));
+    if (focusedIndex < 0) return;
+    const list = getFocusables();
+    if (list.length === 0) return;
+    const clamped = ((focusedIndex % list.length) + list.length) % list.length;
+    focusedIndex = clamped;
+    const target = list[clamped];
+    target.classList.add('tobi-gp-focus');
+    target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  };
+
+  const navigateMenu = (dir: MenuNavDir): void => {
+    if (screen === 'playing') return;
+    const list = getFocusables();
+    if (list.length === 0) return;
+
+    // If a range slider is currently focused, Left/Right adjusts its value directly
+    if (focusedIndex >= 0 && focusedIndex < list.length && (dir === 'left' || dir === 'right')) {
+      const cur = list[focusedIndex];
+      if (cur instanceof HTMLInputElement && cur.type === 'range') {
+        const step = Number(cur.step) || 0.05;
+        const min = Number(cur.min) || 0;
+        const max = Number(cur.max) || 1;
+        const nextVal = Math.min(max, Math.max(min, Number(cur.value) + (dir === 'right' ? step : -step)));
+        cur.value = String(Number(nextVal.toFixed(2)));
+        cur.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+    }
+
+    if (focusedIndex < 0) {
+      const defId = DEFAULT_FOCUS_ID[screen];
+      const defIdx = defId ? list.findIndex((el) => el.id === defId) : 0;
+      focusedIndex = defIdx >= 0 ? defIdx : 0;
+    } else {
+      const delta = dir === 'down' || dir === 'right' ? 1 : -1;
+      focusedIndex = (focusedIndex + delta + list.length) % list.length;
+    }
+    applyFocusRing();
+  };
+
+  const activateFocused = (): boolean => {
+    if (screen === 'playing') return false;
+    const list = getFocusables();
+    if (list.length === 0) return false;
+    let target: HTMLElement | undefined;
+    if (focusedIndex >= 0 && focusedIndex < list.length) {
+      target = list[focusedIndex];
+    } else {
+      const defId = DEFAULT_FOCUS_ID[screen];
+      target = (defId ? list.find((el) => el.id === defId) : undefined) ?? list[0];
+    }
+    if (!target) return false;
+    if (target instanceof HTMLInputElement && target.type === 'text') {
+      target.focus();
+      return true;
+    }
+    target.click();
+    return true;
+  };
+
+  const handleBack = (): boolean => {
+    if (screen === 'playing') return false;
+    if (screen === 'credits') {
+      setScreen('title');
+      return true;
+    }
+    if (screen === 'howto') {
+      closeHowTo();
+      return true;
+    }
+    if (screen === 'settings') {
+      closeSettings();
+      return true;
+    }
+    if (screen === 'leaderboard') {
+      setScreen('hub');
+      return true;
+    }
+    if (screen === 'hub') {
+      setScreen('title');
+      return true;
+    }
+    if (screen === 'results') {
+      callbacks.onReturnMenu();
+      return true;
+    }
+    if (screen === 'paused') {
+      disconnectBanner = false;
+      callbacks.onResume();
+      return true;
+    }
+    return false;
+  };
+
   return {
     getScreen: () => screen,
     setScreen,
@@ -1243,6 +1371,9 @@ export function createScreenController(
       selectedCrossing = CROSSING_ORDER[(idx + delta + CROSSING_ORDER.length) % CROSSING_ORDER.length];
       lastRenderedKey = '';
     },
+    navigateMenu,
+    activateFocused,
+    handleBack,
     clearDisconnectBanner: () => {
       disconnectBanner = false;
       lastRenderedKey = '';

@@ -133,4 +133,26 @@ describe('InputManager', () => {
     expect(f3.justReleased).toEqual(['L0']);
     expect(f3.held).toEqual(['R1']);
   });
+
+  it('maps Circle/B (button 1) to backPressed and D-Pad to menuNav rising edge', () => {
+    let buttons: Record<number, number> = {};
+    const mgr = createInputManager({
+      chaosKeys: false,
+      gamepadLeftLayout: 'dpad',
+      getGamepads: () => [makeFakeGamepad(buttons)],
+    });
+
+    // Triangle (button 3) does NOT back out; Circle (button 1) triggers backPressed once on rising edge
+    buttons = { 3: 1 };
+    expect(mgr.poll().backPressed).toBe(false);
+
+    buttons = { 1: 1 };
+    expect(mgr.poll().backPressed).toBe(true);
+    expect(mgr.poll().backPressed).toBe(false);
+
+    // D-Pad Right (button 15) triggers menuNav 'right' once on rising edge
+    buttons = { 15: 1 };
+    expect(mgr.poll().menuNav).toBe('right');
+    expect(mgr.poll().menuNav).toBe(null);
+  });
 });

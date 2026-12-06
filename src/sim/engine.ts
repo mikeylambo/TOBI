@@ -258,6 +258,9 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
     state.cleanStreak += 1;
     if (state.cleanStreak > state.maxCleanStreak) state.maxCleanStreak = state.cleanStreak;
+    // Internal energy level (1-4) for subtle trail/audio lift, driven purely by Clean Streak
+    state.flowMultiplier = 1 + Math.min(3, Math.floor(state.cleanStreak / 5));
+    if (state.flowMultiplier > state.maxFlow) state.maxFlow = state.flowMultiplier;
     if (stone.type === 'echo') state.echoCleared += 1;
     if (stone.type === 'chord') state.chordCleared += 1;
 
@@ -266,10 +269,9 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       ? TUNING.SCORE_SHORTCUT
       : stone.type === 'chord'
         ? TUNING.SCORE_FLOW_LAND + 100
-        : state.flowMultiplier > 1
-          ? TUNING.SCORE_FLOW_LAND
-          : TUNING.SCORE_LAND;
-    state.score += basePts * state.flowMultiplier * surgeMult;
+        : TUNING.SCORE_LAND;
+    const streakBonus = Math.min(state.cleanStreak - 1, 60) * 15;
+    state.score += (basePts + streakBonus) * surgeMult;
     if (stone.isShortcut) state.shortcutCount += 1;
 
     // Collect Fading Golden Lantern if reached before timer expires
@@ -284,19 +286,15 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         const bonus = 500 * surgeMult;
         state.score += bonus;
         state.lanternsCollected += 1;
-        if (state.flowMultiplier < TUNING.FLOW_MAX_MULTIPLIER) {
-          state.flowMultiplier += 1;
-          state.flowSteps = Math.max(state.flowSteps, (state.flowMultiplier - 1) * TUNING.FLOW_STEPS_PER_TIER);
-          if (state.flowMultiplier > state.maxFlow) state.maxFlow = state.flowMultiplier;
-        }
+        state.flow4Streak += 2;
         events.push({ type: 'LANTERN_COLLECT', stoneId: stone.id, bonus, x: stone.x, y: stone.y, z: stone.z });
       }
     }
 
-    // Spirit Surge: 10 consecutive clean stones at Flow ×4 ignites 8s of 2× score (NO misstep shield)
-    if (state.flowMultiplier >= TUNING.FLOW_MAX_MULTIPLIER && !state.surgeActive) {
+    // Spirit Surge: 15 consecutive clean stones without wobbling ignites 8s of 2× score (NO misstep shield)
+    if (!state.surgeActive) {
       state.flow4Streak += 1;
-      if (state.flow4Streak >= 10) {
+      if (state.flow4Streak >= 15) {
         state.surgeActive = true;
         state.surgeTimer = 8.0;
         state.triggeredSurge = true;
@@ -438,14 +436,6 @@ export function createGameEngine(config: EngineConfig): GameEngine {
 
     if (state.playerState === 'Grounded') {
       state.timeSinceLastStep += TUNING.DT;
-      if (state.timeSinceLastStep > TUNING.FLOW_DECAY_IDLE && state.flowMultiplier > 1) {
-        state.flowMultiplier = Math.max(1, state.flowMultiplier - 1);
-        state.flowSteps = Math.max(0, (state.flowMultiplier - 1) * TUNING.FLOW_STEPS_PER_TIER);
-        if (state.flowMultiplier < TUNING.FLOW_MAX_MULTIPLIER) {
-          state.flow4Streak = 0;
-        }
-        state.timeSinceLastStep = 0;
-      }
 
       const cur = getStone(state.currentStoneId);
       if (cur?.type === 'sinker') {

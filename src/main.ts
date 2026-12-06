@@ -239,26 +239,27 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     audio.unlock();
   }
 
-  if (screen === 'credits' && frame.pausePressed) {
-    screenController.setScreen('title');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
-  } else if (screen === 'title' && frame.confirmPressed) {
-    screenController.setScreen('hub');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
-  } else if (screen === 'hub') {
-    if (frame.pausePressed) {
-      screenController.setScreen('title');
-      inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  if (screen !== 'playing') {
+    if (frame.menuNav) {
+      screenController.navigateMenu(frame.menuNav);
+    } else if (frame.backPressed || frame.pausePressed) {
+      if (screenController.handleBack()) {
+        inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+      }
+    } else if ((screen === 'paused' || screen === 'results') && frame.retryPressed) {
+      screenController.clearDisconnectBanner();
+      const s = engine.getState();
+      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
+    } else if (frame.confirmPressed) {
+      if (screenController.activateFocused()) {
+        inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+      }
     }
-    if (frame.justPressed.includes('L0') || frame.justPressed.includes('KEY_A')) screenController.cycleMode(-1);
-    if (frame.justPressed.includes('L3') || frame.justPressed.includes('KEY_F')) screenController.cycleMode(1);
-    if (frame.justPressed.includes('L1') || frame.justPressed.includes('KEY_S')) screenController.cycleCrossing(1);
-    if (frame.justPressed.includes('L2') || frame.justPressed.includes('KEY_D')) screenController.cycleCrossing(-1);
-    if (frame.confirmPressed) {
-      const sel = screenController.getSelection();
-      startRun(sel.mode, sel.crossingId, sel.stage, sel.chaosKeys);
-    }
-  } else if (screen === 'playing') {
+    return { events, frame };
+  }
+
+  if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
       pauseActiveRun();
     } else {
@@ -338,6 +339,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           milestones: stAfter.milestonesCleared,
           score: stAfter.score,
           maxFlow: stAfter.maxFlow,
+          maxCleanStreak: stAfter.maxCleanStreak,
           dailyDateKey: stAfter.crossingId === 'daily' ? activeDailyDateKey : undefined,
           usedExtendedWobble: runUsedExtendedWobble,
           completedGoalLabels: newlyDone.map((g) => g.label),
@@ -356,35 +358,6 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
       }
     }
-  } else if (screen === 'paused') {
-    if (frame.pausePressed || frame.confirmPressed) {
-      screenController.clearDisconnectBanner();
-      engine.setPaused(false);
-      audio.setSuspended(false);
-      screenController.setScreen('playing');
-    } else if (frame.retryPressed) {
-      screenController.clearDisconnectBanner();
-      const s = engine.getState();
-      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
-    }
-  } else if (screen === 'results') {
-    if (frame.retryPressed) {
-      const s = engine.getState();
-      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
-    } else if (frame.confirmPressed) {
-      advanceToNextStage();
-    }
-  } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
-    screenController.closeSettings();
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
-  } else if (screen === 'howto' && (frame.pausePressed || frame.confirmPressed)) {
-    screenController.closeHowTo();
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
-  } else if (screen === 'leaderboard' && frame.pausePressed) {
-    screenController.setScreen('hub');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 
   return { events, frame };

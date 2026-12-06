@@ -98,8 +98,8 @@ export const RUN_GOALS: readonly RunGoalDef[] = [
   },
   {
     id: 'flow_4',
-    label: 'Reach Flow ×4 cadence',
-    check: (s) => s.maxFlow >= 4,
+    label: 'Chain 18 clean stones without wobbling',
+    check: (s) => s.maxCleanStreak >= 18,
   },
   {
     id: 'chord_2',
@@ -123,7 +123,7 @@ export const RUN_GOALS: readonly RunGoalDef[] = [
   },
   {
     id: 'surge_1',
-    label: 'Ignite Spirit Surge (10 clean at Flow ×4)',
+    label: 'Ignite Spirit Surge (15 clean stones)',
     check: (s) => s.triggeredSurge,
   },
   {
