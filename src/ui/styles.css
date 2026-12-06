@@ -187,10 +187,10 @@
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1.5px solid rgba(22, 27, 34, 0.16);
-  border-radius: 16px;
+  border-radius: 18px;
   box-shadow: var(--shadow-elevated);
-  padding: 20px 26px;
-  max-width: 600px;
+  padding: 28px 34px;
+  max-width: 660px;
   width: 100%;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
@@ -198,6 +198,13 @@
   touch-action: pan-y;
   text-align: center;
   animation: tobiFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tobi-mode-desc {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--stone-muted);
+  margin: 4px 0 16px;
 }
 
 .tobi-card-brand {
@@ -290,8 +297,8 @@
 .tobi-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin: 10px 0 10px;
+  gap: 12px;
+  margin: 0 0 14px;
   text-align: left;
 }
 
@@ -302,12 +309,25 @@
 .tobi-crossing-card {
   position: relative;
   overflow: hidden;
-  padding: 11px 14px 11px 16px;
+  padding: 15px 16px 15px 20px;
   border-radius: 14px;
   border: 2px solid rgba(20, 25, 32, 0.11);
   background: rgba(255, 255, 255, 0.72);
   cursor: pointer;
   transition: border-color 120ms, transform 120ms, box-shadow 120ms;
+}
+
+.tobi-crossing-stat {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stone-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tobi-crossing-stat strong {
+  color: var(--accent-jade);
+  font-weight: 800;
 }
 
 .tobi-stone-row {
@@ -477,13 +497,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 11px;
-  margin: 4px 0 6px;
+  gap: 12px;
+  padding: 11px 15px;
+  margin: 0 0 10px;
   border-radius: 12px;
   background: rgba(22, 27, 34, 0.045);
   border: 1px solid rgba(22, 27, 34, 0.08);
   text-align: left;
+}
+
+.tobi-swatch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tobi-swatch-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--stone-muted);
 }
 
 .tobi-rank-pill {
@@ -921,6 +955,10 @@
   .tobi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 8px 0; }
   .tobi-crossing-card { padding: 9px 10px 9px 13px; }
   .tobi-crossing-title { font-size: 13px; }
+  .tobi-crossing-stat { font-size: 11px; margin-top: 3px; }
+  .tobi-mode-desc { font-size: 12px; margin: 2px 0 10px; }
+  .tobi-meta-strip { padding: 7px 10px; gap: 6px; }
+  .tobi-swatch-lbl { display: none; }
   .tobi-hud { padding: max(10px, env(safe-area-inset-top)) 12px 12px; }
   .tobi-progress-track { width: 82px; }
   .tobi-pill { padding: 5px 10px; font-size: 11px; }
@@ -959,6 +997,9 @@
   .tobi-crossing-card.featured { grid-column: auto; }
   .tobi-crossing-card { padding: 8px 10px 8px 13px; }
   .tobi-crossing-title { font-size: 12px; }
+  .tobi-crossing-stat { font-size: 10px; margin-top: 2px; }
+  .tobi-mode-desc { font-size: 11px; margin: 2px 0 8px; }
+  .tobi-meta-strip { padding: 6px 10px; }
   .tobi-setting-row { padding: 5px 0; font-size: 12px; }
   .tobi-stone-row { padding: 4px 0; gap: 8px; }
   .tobi-stone-icon { flex: 0 0 34px; width: 34px; height: 34px; }

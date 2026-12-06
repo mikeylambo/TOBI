@@ -253,17 +253,22 @@ export function createScreenController(
         const cfg = CROSSING_CONFIGS[cid];
         const endRec = cid === 'endless' ? save.endlessBest[selectedMode] : null;
         const dailyRec = cid === 'daily' ? save.dailyBest[`${todayKey}:${selectedMode}`] : null;
-        const badge =
-          endRec && endRec.stones > 0
-            ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
+        const statLine =
+          cid === 'endless'
+            ? endRec && endRec.stones > 0
+              ? `<div class="tobi-crossing-stat">Personal Best <strong>${endRec.stones} stones</strong></div>`
+              : `<div class="tobi-crossing-stat">Fresh river every run</div>`
             : dailyRec && dailyRec.stones > 0
-              ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones}</span>`
-              : cid === 'daily'
-                ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
-                : '';
+              ? `<div class="tobi-crossing-stat">Today’s Best <strong>${dailyRec.stones} stones</strong></div>`
+              : `<div class="tobi-crossing-stat">Shared daily seed · ${todayKey.slice(5)}</div>`;
+        const badge =
+          cid === 'daily'
+            ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
+            : '';
         return `
           <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
+            ${statLine}
           </div>
         `;
       }).join('');
@@ -284,7 +289,10 @@ export function createScreenController(
       const rankScarfRowHtml = `
         <div class="tobi-meta-strip">
           <div class="tobi-rank-pill"><strong>${rankTitle}</strong> · ${nextGoal ? nextGoal.label : 'All goals complete!'}</div>
-          <div class="tobi-swatch-row" aria-label="Scarf Color">${scarfSwatchesHtml}</div>
+          <div class="tobi-swatch-wrap">
+            <span class="tobi-swatch-lbl">SCARF</span>
+            <div class="tobi-swatch-row" aria-label="Scarf Color">${scarfSwatchesHtml}</div>
+          </div>
         </div>
       `;
 
@@ -308,12 +316,13 @@ export function createScreenController(
               </div>
               <button class="tobi-btn secondary" id="btn-menu-howto" style="padding:7px 14px;font-size:11px;">HOW TO</button>
             </div>
-            <div class="tobi-row">${modeBtns}</div>
+            <div class="tobi-row" style="margin:14px 0 6px;">${modeBtns}</div>
+            <div class="tobi-mode-desc">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-grid">${crossingCards}</div>
             ${stagePickerHtml}
             ${rankScarfRowHtml}
             ${chaosBtn}
-            <div class="tobi-row" style="margin-top:10px;">
+            <div class="tobi-row" style="margin-top:16px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
               ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
