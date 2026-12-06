@@ -30,6 +30,7 @@ const parseCrossing = (v: string | null): CrossingId =>
 
 const initialMode = parseMode(params.get('mode'));
 const initialCrossing = parseCrossing(params.get('crossing'));
+const initialStage = Math.max(1, Math.min(3, Number(params.get('stage')) || 1));
 const initialChaos = params.get('chaos') === '1';
 const initialSeed = Number(params.get('seed')) || CROSSING_CONFIGS[initialCrossing].defaultSeed;
 
@@ -51,6 +52,7 @@ window.addEventListener('resize', () => renderer.resize());
 
 let engine = createGameEngine({
   crossingId: initialCrossing,
+  stage: initialStage,
   mode: initialMode,
   seed: initialSeed,
   chaosKeys: initialChaos,
@@ -58,33 +60,50 @@ let engine = createGameEngine({
 });
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
 
-const startRun = (mode: GameMode, crossingId: CrossingId, chaosKeys: boolean, seedOverride?: number): void => {
+const startRun = (
+  mode: GameMode,
+  crossingId: CrossingId,
+  stage: number,
+  chaosKeys: boolean,
+  seedOverride?: number
+): void => {
   const seed = seedOverride ?? CROSSING_CONFIGS[crossingId].defaultSeed;
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
+    stage,
     mode,
     seed,
     chaosKeys,
     extendedWobble: saveData.settings.extendedWobble,
   });
   renderer.syncCrossing(engine.getState().graph, crossingId);
-  screenController.setSelection(mode, crossingId, chaosKeys);
+  screenController.setSelection(mode, crossingId, stage, chaosKeys);
   screenController.setScreen('playing');
   inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
 };
 
+const advanceToNextStage = (): void => {
+  const s = engine.getState();
+  if (s.crossingId === 'endless') {
+    startRun(s.mode, s.crossingId, 1, s.chaosKeys, s.seed);
+    return;
+  }
+  if (s.stage < 3) {
+    startRun(s.mode, s.crossingId, s.stage + 1, s.chaosKeys);
+  } else {
+    const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
+    startRun(s.mode, next, 1, s.chaosKeys);
+  }
+};
+
 const screenController = createScreenController(uiRoot, {
-  onStartRun: (mode, crossingId, chaosKeys) => startRun(mode, crossingId, chaosKeys),
+  onStartRun: (mode, crossingId, stage, chaosKeys) => startRun(mode, crossingId, stage, chaosKeys),
   onRetry: () => {
     const s = engine.getState();
-    startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
   },
-  onNextCrossing: () => {
-    const s = engine.getState();
-    const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
-    startRun(s.mode, next, s.chaosKeys);
-  },
+  onNextStage: () => advanceToNextStage(),
   onPause: () => {
     engine.setPaused(true);
     inputManager.clearTouch();
@@ -95,7 +114,7 @@ const screenController = createScreenController(uiRoot, {
     engine.setPaused(false);
     screenController.setScreen('playing');
   },
-  onReturnHub: () => {
+  onReturnMenu: () => {
     engine.setPaused(true);
     inputManager.clearTouch();
     screenController.setScreen('hub');
@@ -115,11 +134,11 @@ const screenController = createScreenController(uiRoot, {
   onUserGesture: () => audio.unlock(),
 });
 
-screenController.setSelection(initialMode, initialCrossing, initialChaos);
+screenController.setSelection(initialMode, initialCrossing, initialStage, initialChaos);
 // Guard against stray address-bar Enter / key events on page load skipping the Title screen
 inputManager.setMenuGuardFrames(24);
 if (params.get('instant') === '1' || params.get('play') === '1') {
-  startRun(initialMode, initialCrossing, initialChaos, initialSeed);
+  startRun(initialMode, initialCrossing, initialStage, initialChaos, initialSeed);
 }
 
 // Focus loss auto-pause (§20)
@@ -141,16 +160,20 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   }
 
   if (screen === 'title' && frame.confirmPressed) {
-    const sel = screenController.getSelection();
-    startRun(sel.mode, sel.crossingId, sel.chaosKeys);
+    screenController.setScreen('hub');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   } else if (screen === 'hub') {
+    if (frame.pausePressed) {
+      screenController.setScreen('title');
+      inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+    }
     if (frame.justPressed.includes('L0')) screenController.cycleMode(-1);
     if (frame.justPressed.includes('L3')) screenController.cycleMode(1);
     if (frame.justPressed.includes('L1')) screenController.cycleCrossing(1);
     if (frame.justPressed.includes('L2')) screenController.cycleCrossing(-1);
     if (frame.confirmPressed) {
       const sel = screenController.getSelection();
-      startRun(sel.mode, sel.crossingId, sel.chaosKeys);
+      startRun(sel.mode, sel.crossingId, sel.stage, sel.chaosKeys);
     }
   } else if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
@@ -208,20 +231,14 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     } else if (frame.retryPressed) {
       screenController.clearDisconnectBanner();
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
     }
   } else if (screen === 'results') {
     if (frame.retryPressed) {
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
     } else if (frame.confirmPressed) {
-      const s = engine.getState();
-      if (s.crossingId === 'ford' || s.crossingId === 'spillway') {
-        const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
-        startRun(s.mode, next, s.chaosKeys);
-      } else {
-        startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
-      }
+      advanceToNextStage();
     }
   } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
     screenController.closeSettings();
@@ -249,7 +266,7 @@ window.__GAME = {
   getScreen: () => screenController.getScreen(),
   getGlyph: (slot) => inputManager.getGlyphLabel(slot),
   selectRun: (mode, crossingId, seed, chaosKeys = false) =>
-    startRun(mode, crossingId, chaosKeys, seed),
+    startRun(mode, crossingId, 1, chaosKeys, seed),
   step: (frames: number) => {
     let allEvents: SimEvent[] = [];
     let lastFrame: InputFrame | null = null;

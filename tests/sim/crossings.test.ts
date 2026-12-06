@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { extendEndlessGraph, generateCrossingGraph, getSlotSide, isLeapGap } from '../../src/sim/crossings';
+import {
+  extendEndlessGraph,
+  generateCrossingGraph,
+  getSlotSide,
+  isLeapGap,
+  stoneDistance,
+} from '../../src/sim/crossings';
 
 describe('generateCrossingGraph invariants', () => {
   it('produces identical stone coordinates across all 3 modes for the same seed', () => {
@@ -33,14 +39,19 @@ describe('generateCrossingGraph invariants', () => {
     }
   });
 
-  it('never assigns identical slots to Split-Pair branches from the same parent stone', () => {
-    for (const mode of ['flow', 'stride', 'twister'] as const) {
-      const g = generateCrossingGraph('spillway', 555, mode, false);
-      const byId = new Map(g.stones.map((n) => [n.id, n]));
-      for (const stone of g.stones) {
-        if (stone.nextIds.length > 1) {
-          const slots = stone.nextIds.map((id) => byId.get(id)!.slot);
-          expect(new Set(slots).size).toBe(slots.length);
+  it('guarantees zero overlapping stones (min spacing >= 1.75m) and escalating 3-stage mini-campaigns', () => {
+    for (const id of ['ford', 'spillway', 'cloud'] as const) {
+      const s1 = generateCrossingGraph(id, 555, 'flow', false, undefined, 1);
+      const s2 = generateCrossingGraph(id, 555, 'flow', false, undefined, 2);
+      const s3 = generateCrossingGraph(id, 555, 'flow', false, undefined, 3);
+      expect(s2.stones.length).toBeGreaterThan(s1.stones.length);
+      expect(s3.stones.length).toBeGreaterThan(s2.stones.length);
+
+      for (const g of [s1, s2, s3]) {
+        for (let i = 0; i < g.stones.length; i++) {
+          for (let j = i + 1; j < g.stones.length; j++) {
+            expect(stoneDistance(g.stones[i], g.stones[j])).toBeGreaterThanOrEqual(1.75);
+          }
         }
       }
     }

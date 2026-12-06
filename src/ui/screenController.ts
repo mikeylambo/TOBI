@@ -14,12 +14,12 @@ import type { SaveData, SaveSettings } from '../persistence/saveStore';
 export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings';
 
 export interface ScreenCallbacks {
-  onStartRun(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
+  onStartRun(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
   onRetry(): void;
-  onNextCrossing(): void;
+  onNextStage(): void;
   onPause(): void;
   onResume(): void;
-  onReturnHub(): void;
+  onReturnMenu(): void;
   onTouchDown(slot: StandardSlot, pointerId: number): void;
   onTouchUp(pointerId: number): void;
   onUpdateSettings(partial: Partial<SaveSettings>): void;
@@ -29,10 +29,10 @@ export interface ScreenCallbacks {
 export interface ScreenController {
   getScreen(): ScreenName;
   setScreen(screen: ScreenName): void;
-  openSettingsFrom(origin: 'hub' | 'paused'): void;
+  openSettingsFrom(origin: 'title' | 'hub' | 'paused'): void;
   closeSettings(): void;
-  setSelection(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
-  getSelection(): { mode: GameMode; crossingId: CrossingId; chaosKeys: boolean };
+  setSelection(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
+  getSelection(): { mode: GameMode; crossingId: CrossingId; stage: number; chaosKeys: boolean };
   cycleMode(delta: number): void;
   cycleCrossing(delta: number): void;
   clearDisconnectBanner(): void;
@@ -75,10 +75,11 @@ export function createScreenController(
   callbacks: ScreenCallbacks
 ): ScreenController {
   let screen: ScreenName = 'title';
-  let settingsOrigin: 'hub' | 'paused' = 'hub';
+  let settingsOrigin: 'title' | 'hub' | 'paused' = 'hub';
   let splashShown = false;
   let selectedMode: GameMode = 'flow';
   let selectedCrossing: CrossingId = 'ford';
+  let selectedStage = 1;
   let selectedChaos = false;
   let lastRenderedKey = '';
   let calloutText = '';
@@ -93,7 +94,7 @@ export function createScreenController(
     }
   };
 
-  const openSettingsFrom = (origin: 'hub' | 'paused'): void => {
+  const openSettingsFrom = (origin: 'title' | 'hub' | 'paused'): void => {
     settingsOrigin = origin;
     setScreen('settings');
   };
@@ -133,24 +134,19 @@ export function createScreenController(
               Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) · Gamepad · Mobile Touch
             </p>
             <div class="tobi-row" style="margin:4px 0 0;">
-              <button class="tobi-btn primary-glow" id="btn-quick-play">PLAY NOW</button>
-              <button class="tobi-btn secondary" id="btn-enter">CROSSINGS</button>
+              <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
             </div>
           </div>
         </div>
       `;
-      root.querySelector('#btn-quick-play')?.addEventListener('click', () => {
-        callbacks.onUserGesture();
-        callbacks.onStartRun(selectedMode, selectedCrossing, selectedChaos);
-      });
       root.querySelector('#btn-enter')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         setScreen('hub');
       });
       root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
-        openSettingsFrom('hub');
+        openSettingsFrom('title');
       });
       return;
     }
@@ -184,6 +180,21 @@ export function createScreenController(
         `;
       }).join('');
 
+      const activeCfg = CROSSING_CONFIGS[selectedCrossing];
+      const stagePickerHtml =
+        selectedCrossing !== 'endless'
+          ? `<div class="tobi-row" style="margin:6px 0 12px;">
+              ${[1, 2, 3]
+                .map(
+                  (st) => `
+                <button class="tobi-btn ${selectedStage === st ? 'active' : 'secondary'}" style="padding:8px 16px;font-size:12px;" data-stage="${st}">
+                  Stage ${st} · ${activeCfg.stageStoneCounts[st - 1]} stones
+                </button>`
+                )
+                .join('')}
+             </div>`
+          : '';
+
       const chaosBtn = save.chaosKeysUnlocked
         ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
              Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
@@ -195,22 +206,30 @@ export function createScreenController(
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
           <div class="tobi-card">
-            <div class="tobi-card-brand">
-              ${WORDMARK_EMBLEM_SVG}
-              <h2 class="tobi-card-title">${GAME_TITLE}</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <button class="tobi-btn secondary" id="btn-back-title" style="padding:7px 14px;font-size:11px;">← TITLE</button>
+              <div class="tobi-card-brand" style="margin:0;">
+                ${WORDMARK_EMBLEM_SVG}
+                <h2 class="tobi-card-title">${GAME_TITLE}</h2>
+              </div>
+              <button class="tobi-btn secondary" id="btn-settings" style="padding:7px 14px;font-size:11px;">SETTINGS</button>
             </div>
-            <div style="font-size:13px;color:#525d68;margin-bottom:10px;">${MODE_LABELS[selectedMode].desc}</div>
+            <div style="font-size:13px;color:#525d68;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
             <div class="tobi-grid">${crossingCards}</div>
+            ${stagePickerHtml}
             ${chaosBtn}
-            <div class="tobi-row" style="margin-top:14px;">
+            <div class="tobi-row" style="margin-top:12px;">
               <button class="tobi-btn primary-glow" id="btn-start">START CROSSING</button>
-              <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
         </div>
       `;
 
+      root.querySelector('#btn-back-title')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        setScreen('title');
+      });
       root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           callbacks.onUserGesture();
@@ -222,6 +241,14 @@ export function createScreenController(
         card.addEventListener('click', () => {
           callbacks.onUserGesture();
           selectedCrossing = card.dataset.crossing as CrossingId;
+          selectedStage = 1;
+          lastRenderedKey = '';
+        });
+      });
+      root.querySelectorAll<HTMLButtonElement>('[data-stage]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          callbacks.onUserGesture();
+          selectedStage = Number(btn.dataset.stage) || 1;
           lastRenderedKey = '';
         });
       });
@@ -232,7 +259,7 @@ export function createScreenController(
       });
       root.querySelector('#btn-start')?.addEventListener('click', () => {
         callbacks.onUserGesture();
-        callbacks.onStartRun(selectedMode, selectedCrossing, selectedChaos);
+        callbacks.onStartRun(selectedMode, selectedCrossing, selectedStage, selectedChaos);
       });
       root.querySelector('#btn-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -253,7 +280,7 @@ export function createScreenController(
             </div>
             <div class="tobi-row" style="margin-top:6px;">
               <button class="tobi-btn secondary" id="btn-pause-settings">SETTINGS</button>
-              <button class="tobi-btn secondary" id="btn-hub">HUB</button>
+              <button class="tobi-btn secondary" id="btn-hub">MENU</button>
             </div>
           </div>
         </div>
@@ -271,37 +298,40 @@ export function createScreenController(
       });
       root.querySelector('#btn-hub')?.addEventListener('click', () => {
         disconnectBanner = false;
-        callbacks.onReturnHub();
+        callbacks.onReturnMenu();
       });
       return;
     }
 
     if (screen === 'results') {
       const cfg = CROSSING_CONFIGS[state.crossingId];
-      const hasNext = state.crossingId === 'ford' || state.crossingId === 'spillway';
+      const hasNext =
+        state.crossingId !== 'endless' &&
+        !(state.crossingId === 'cloud' && state.stage >= 3);
+      const nextLabel = state.stage < 3 ? `STAGE ${state.stage + 1}` : 'NEXT CROSSING';
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="results">
           <div class="tobi-card" style="max-width:480px;">
-            <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · ${MODE_LABELS[state.mode].title}</div>
+            <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · Stage ${state.stage} · ${MODE_LABELS[state.mode].title}</div>
             <h2 style="margin:0 0 12px;font-size:32px;font-weight:900;">
-              ${state.dryshod ? 'DRYSHOD CLEAR!' : 'CROSSING CLEAR!'}
+              ${state.dryshod ? 'DRYSHOD CLEAR!' : 'STAGE CLEAR!'}
             </h2>
-            <div class="tobi-row" style="gap:18px;margin-bottom:18px;">
+            <div class="tobi-row" style="gap:14px;margin-bottom:18px;">
               <div class="tobi-pill">TIME ${state.elapsedTime.toFixed(2)}s</div>
               <div class="tobi-pill">SCORE ${state.score}</div>
               <div class="tobi-pill">MAX FLOW ×${state.maxFlow}</div>
             </div>
             <div class="tobi-row">
-              ${hasNext ? `<button class="tobi-btn" id="btn-next">NEXT CROSSING</button>` : ''}
-              <button class="tobi-btn ${hasNext ? 'secondary' : ''}" id="btn-retry-res">RETRY</button>
-              <button class="tobi-btn secondary" id="btn-hub-res">HUB</button>
+              ${hasNext ? `<button class="tobi-btn primary-glow" id="btn-next">${nextLabel}</button>` : ''}
+              <button class="tobi-btn ${hasNext ? 'secondary' : 'primary-glow'}" id="btn-retry-res">RETRY</button>
+              <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
             </div>
           </div>
         </div>
       `;
-      root.querySelector('#btn-next')?.addEventListener('click', () => callbacks.onNextCrossing());
+      root.querySelector('#btn-next')?.addEventListener('click', () => callbacks.onNextStage());
       root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
-      root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnHub());
+      root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
       return;
     }
 
@@ -421,7 +451,7 @@ export function createScreenController(
     }
 
     if (screen !== 'playing') {
-      const key = `${screen}|${selectedMode}|${selectedCrossing}|${selectedChaos}|${save.chaosKeysUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
+      const key = `${screen}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
         lastRenderedKey = key;
         renderStaticScreen(save, state);
@@ -589,15 +619,17 @@ export function createScreenController(
     setScreen,
     openSettingsFrom,
     closeSettings,
-    setSelection: (mode, crossingId, chaosKeys) => {
+    setSelection: (mode, crossingId, stage, chaosKeys) => {
       selectedMode = mode;
       selectedCrossing = crossingId;
+      selectedStage = stage;
       selectedChaos = chaosKeys;
       lastRenderedKey = '';
     },
     getSelection: () => ({
       mode: selectedMode,
       crossingId: selectedCrossing,
+      stage: selectedStage,
       chaosKeys: selectedChaos,
     }),
     cycleMode: (delta: number) => {

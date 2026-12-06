@@ -16,12 +16,13 @@ export interface CrossingConfig {
   id: CrossingId;
   name: string;
   subtitle: string;
+  stages: number;
+  stageStoneCounts: readonly [number, number, number];
   stoneCount: number;
   defaultSeed: number;
   sinkDuration: number;
   sinkerWeight: number;
   mossyWeight: number;
-  splitChance: number;
   isSky: boolean;
 }
 
@@ -29,49 +30,53 @@ export const CROSSING_CONFIGS: Record<CrossingId, CrossingConfig> = {
   ford: {
     id: 'ford',
     name: 'Calm Ford',
-    subtitle: 'Sunlit river garden · Stable & Sinker stones',
-    stoneCount: 18,
+    subtitle: 'Sunlit river garden · 3 escalating stages',
+    stages: 3,
+    stageStoneCounts: [28, 38, 50],
+    stoneCount: 28,
     defaultSeed: 1042,
     sinkDuration: TUNING.SINK_TIME_FORD,
-    sinkerWeight: 0.25,
+    sinkerWeight: 0.22,
     mossyWeight: 0,
-    splitChance: 0.08,
     isSky: false,
   },
   spillway: {
     id: 'spillway',
     name: 'Mossy Spillway',
-    subtitle: 'Swift concrete current · Mossy & Split-Pair shortcuts',
-    stoneCount: 24,
+    subtitle: 'Swift concrete current · Sinkers & Mossy stones',
+    stages: 3,
+    stageStoneCounts: [32, 44, 56],
+    stoneCount: 32,
     defaultSeed: 2088,
     sinkDuration: TUNING.SINK_TIME_SPILLWAY,
     sinkerWeight: 0.30,
     mossyWeight: 0.22,
-    splitChance: 0.18,
     isSky: false,
   },
   cloud: {
     id: 'cloud',
     name: 'Cloud Crossing',
-    subtitle: 'Literal floating tobi-ishi · High-altitude sky gorge',
-    stoneCount: 28,
+    subtitle: 'Floating sky-stones · High-altitude gorge',
+    stages: 3,
+    stageStoneCounts: [36, 48, 62],
+    stoneCount: 36,
     defaultSeed: 3199,
     sinkDuration: TUNING.SINK_TIME_CLOUD,
-    sinkerWeight: 0.35,
-    mossyWeight: 0.25,
-    splitChance: 0.22,
+    sinkerWeight: 0.36,
+    mossyWeight: 0.26,
     isSky: true,
   },
   endless: {
     id: 'endless',
     name: 'Endless Ascent',
-    subtitle: 'Rise from river water into endless floating sky-stones',
+    subtitle: 'Rise from river water into endless sky-stones',
+    stages: 1,
+    stageStoneCounts: [36, 36, 36],
     stoneCount: 36,
     defaultSeed: 7777,
     sinkDuration: TUNING.SINK_TIME_FORD,
     sinkerWeight: 0.25,
     mossyWeight: 0.15,
-    splitChance: 0.16,
     isSky: false,
   },
 };
@@ -155,11 +160,20 @@ export function generateCrossingGraph(
   seed: number,
   mode: GameMode,
   chaosKeys: boolean,
-  countOverride?: number
+  countOverride?: number,
+  stage = 1
 ): CrossingGraph {
   const cfg = CROSSING_CONFIGS[crossingId];
-  const mainCount = countOverride ?? cfg.stoneCount;
-  const geoRng = createRng(seed);
+  const clampedStage = Math.max(1, Math.min(3, stage));
+  const stageSeed = (seed + (clampedStage - 1) * 7919) >>> 0;
+  const mainCount =
+    countOverride ??
+    (crossingId === 'endless' ? cfg.stoneCount : cfg.stageStoneCounts[clampedStage - 1]);
+  const geoRng = createRng(stageSeed);
+
+  // Stage-scaled difficulty for the 3-stage mini-campaign per crossing
+  const stageSinkScale = 1 - (clampedStage - 1) * 0.12;
+  const stageHazardBoost = (clampedStage - 1) * 0.1;
 
   const mainStones: StoneNode[] = [];
   let cursorX = 0;
@@ -170,23 +184,24 @@ export function generateCrossingGraph(
       crossingId === 'endless'
         ? getEndlessPacing(i)
         : {
-            sinkDuration: cfg.sinkDuration,
-            sinkerWeight: cfg.sinkerWeight,
-            mossyWeight: cfg.mossyWeight,
-            splitChance: cfg.splitChance,
+            sinkDuration: Math.max(0.78, Number((cfg.sinkDuration * stageSinkScale).toFixed(2))),
+            sinkerWeight: Math.min(0.55, cfg.sinkerWeight + stageHazardBoost),
+            mossyWeight: cfg.mossyWeight > 0 ? Math.min(0.35, cfg.mossyWeight + stageHazardBoost * 0.5) : 0,
+            splitChance: 0,
           };
 
     if (i > 0) {
-      const dz = 1.85 + geoRng.next() * 0.35;
-      const targetSide = i % 2 === 0 ? -1 : 1;
-      const lateralJitter = (0.45 + geoRng.next() * 0.55) * targetSide;
+      // Guaranteed clean non-overlapping spacing (1.95m - 2.28m forward along +Z)
+      const dz = 1.95 + geoRng.next() * 0.33;
+      const targetSide = i % 2 === 0 ? 1 : -1;
+      const lateralJitter = (0.45 + geoRng.next() * 0.65) * targetSide;
       const nextX = Math.max(-1.45, Math.min(1.45, lateralJitter));
       const dx = nextX - cursorX;
-      const maxDx = Math.sqrt(Math.max(0.25, 2.32 * 2.32 - dz * dz));
+      const maxDx = Math.sqrt(Math.max(0.25, 2.38 * 2.38 - dz * dz));
       cursorX = cursorX + Math.max(-maxDx, Math.min(maxDx, dx));
       cursorZ += dz;
     } else {
-      cursorX = -0.35;
+      cursorX = 0.35;
     }
 
     let type: StoneType = 'stable';
@@ -199,7 +214,8 @@ export function generateCrossingGraph(
       }
     }
 
-    const side: HandSide = cursorX <= 0 ? 'left' : 'right';
+    // Camera is at -Z looking toward +Z, so +X is screen-left and -X is screen-right!
+    const side: HandSide = cursorX >= 0 ? 'left' : 'right';
     const y = stoneAltitudeY(crossingId, i);
 
     mainStones.push({
@@ -218,68 +234,16 @@ export function generateCrossingGraph(
     });
   }
 
-  // Add Split-Pair shortcut branches as parallel DAG nodes (skipping 1 intermediate stone)
-  // Uses per-index deterministic IDs (1_000_000 + i) & per-index RNG so extendEndlessGraph never mutates prior stones
-  const allStones: StoneNode[] = [...mainStones];
-  let lastSplitIndex = -4;
-
-  for (let i = 2; i < mainCount - 3; i++) {
-    if (i - lastSplitIndex < 4) continue;
-    if (crossingId === 'ford' && i < mainCount - 6) continue;
-
-    const pacing =
-      crossingId === 'endless'
-        ? getEndlessPacing(i)
-        : {
-            sinkDuration: cfg.sinkDuration,
-            sinkerWeight: cfg.sinkerWeight,
-            mossyWeight: cfg.mossyWeight,
-            splitChance: cfg.splitChance,
-          };
-
-    const splitRng = createRng((seed ^ Math.imul(i + 1, 0x85ebca6b)) >>> 0);
-    if (splitRng.next() < pacing.splitChance) {
-      const parent = mainStones[i];
-      const rejoinIdx = Math.min(mainCount - 1, i + 2);
-      const rejoin = mainStones[rejoinIdx];
-      const safeNext = mainStones[i + 1];
-
-      const shortcutSideSign = safeNext.x <= 0 ? 1 : -1;
-      const sx = Number((shortcutSideSign * (0.75 + splitRng.next() * 0.35)).toFixed(3));
-      // Place shortcut >2.6m from parent (Leap Gap) and <=2.4m from rejoin (clean step)
-      const sz = Number((parent.z + 2.85).toFixed(3));
-      const sy = Number((Math.max(parent.y, rejoin.y) + 0.22).toFixed(3));
-
-      const shortcutNode: StoneNode = {
-        id: 1_000_000 + i,
-        index: i + 1,
-        x: sx,
-        y: sy,
-        z: sz,
-        type: 'stable',
-        side: sx <= 0 ? 'left' : 'right',
-        slot: 'R0',
-        isShortcut: true,
-        nextIds: [rejoin.id],
-        sinkDuration: pacing.sinkDuration,
-        radius: 0.62,
-      };
-
-      parent.nextIds.push(shortcutNode.id);
-      allStones.push(shortcutNode);
-      lastSplitIndex = i;
-    }
-  }
-
-  assignGlyphs(allStones, seed, mode, chaosKeys);
+  assignGlyphs(mainStones, stageSeed, mode, chaosKeys);
 
   const lastMain = mainStones[mainStones.length - 1];
   return {
     crossingId,
+    stage: clampedStage,
     seed,
     mode,
     chaosKeys,
-    stones: allStones,
+    stones: mainStones,
     finishZ: Number((lastMain.z + 2.4).toFixed(3)),
     finishY: lastMain.y,
   };

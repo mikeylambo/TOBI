@@ -101,8 +101,9 @@ export function createRunnerMesh(): RunnerRig {
     bodyPivot.add(leg);
     return leg;
   };
-  const leftLeg = makeLeg(-0.13, leftShoeMat);
-  const rightLeg = makeLeg(0.13, rightShoeMat);
+  // Camera sits at -Z looking toward +Z, so +X is screen-left (teal) and -X is screen-right (coral)
+  const leftLeg = makeLeg(0.13, leftShoeMat);
+  const rightLeg = makeLeg(-0.13, rightShoeMat);
 
   let animTime = 0;
 

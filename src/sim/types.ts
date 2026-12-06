@@ -46,6 +46,7 @@ export interface StoneNode {
 
 export interface CrossingGraph {
   crossingId: CrossingId;
+  stage: number;
   seed: number;
   mode: GameMode;
   chaosKeys: boolean;
@@ -80,6 +81,7 @@ export type SimEvent =
 
 export interface GameState {
   crossingId: CrossingId;
+  stage: number;
   mode: GameMode;
   seed: number;
   chaosKeys: boolean;

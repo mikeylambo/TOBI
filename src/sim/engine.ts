@@ -18,6 +18,7 @@ import type {
 
 export interface EngineConfig {
   crossingId: CrossingId;
+  stage?: number;
   mode: GameMode;
   seed: number;
   chaosKeys: boolean;
@@ -33,10 +34,12 @@ export interface GameEngine {
 }
 
 function makeInitialState(cfg: EngineConfig): GameState {
-  const graph = generateCrossingGraph(cfg.crossingId, cfg.seed, cfg.mode, cfg.chaosKeys);
+  const stage = cfg.stage ?? 1;
+  const graph = generateCrossingGraph(cfg.crossingId, cfg.seed, cfg.mode, cfg.chaosKeys, undefined, stage);
   const startY = cfg.crossingId === 'cloud' ? 10 : 0;
   return {
     crossingId: cfg.crossingId,
+    stage: graph.stage,
     mode: cfg.mode,
     seed: cfg.seed,
     chaosKeys: cfg.chaosKeys,
@@ -616,6 +619,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     const seedToUse = newSeed ?? state.seed;
     state = makeInitialState({
       crossingId: state.crossingId,
+      stage: state.stage,
       mode: state.mode,
       seed: seedToUse,
       chaosKeys: state.chaosKeys,
