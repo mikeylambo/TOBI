@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createGameEngine } from '../../src/sim/engine';
-import { ALL_STANDARD_SLOTS, isLeapGap } from '../../src/sim/crossings';
+import { ALL_STANDARD_SLOTS } from '../../src/sim/crossings';
 import type { InputFrame, LogicalSlot, StoneNode } from '../../src/sim/types';
 
 function makeInput(overrides: Partial<InputFrame> = {}): InputFrame {
@@ -112,43 +112,29 @@ describe('GameEngine — Twister & Endless modes', () => {
     expect(engine.getState().twisterResumeHoldRequired).toBe(false);
   });
 
-  it('supports Leap Gap airborne catch window on Split-Pair shortcuts in Twister', () => {
+  it('Twister recovers from wobble cleanly and pauses timer on hold-to-resume', () => {
     const engine = createGameEngine({ crossingId: 'spillway', mode: 'twister', seed: 2088, chaosKeys: false });
-    // Find a stone with a Leap Gap child and walk to it
-    let reachedSplit = false;
-    let curSlot: LogicalSlot | null = null;
-    for (let iter = 0; iter < 400; iter++) {
-      const s = engine.getState();
-      if (s.playerState === 'BankIdle') {
-        const s0 = getStone(engine, 0);
-        curSlot = s0.slot;
-        engine.step(makeInput({ justPressed: [s0.slot], held: [s0.slot] }));
-      } else if (s.playerState === 'Airborne') {
-        engine.step(makeInput({ held: curSlot ? [curSlot] : [] }));
-      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
-        const cur = getStone(engine, s.currentStoneId);
-        const leapChild = cur.nextIds
-          .map((id) => getStone(engine, id))
-          .find((n) => isLeapGap(cur, n));
-        if (leapChild) {
-          reachedSplit = true;
-          // Release current stone to initiate Leap Gap airborne window
-          engine.step(makeInput({ held: [], justReleased: [cur.slot] }));
-          expect(engine.getState().playerState).toBe('Airborne');
-          // Catch leapChild 5 frames later
-          for (let f = 0; f < 5; f++) engine.step(makeInput({ held: [] }));
-          engine.step(makeInput({ justPressed: [leapChild.slot], held: [leapChild.slot] }));
-          expect(engine.getState().playerState).toBe('Grounded');
-          expect(engine.getState().currentStoneId).toBe(leapChild.id);
-          break;
-        }
-        const next = getStone(engine, cur.nextIds[0]);
-        engine.step(makeInput({ justPressed: [next.slot], held: [cur.slot, next.slot] }));
-        engine.step(makeInput({ held: [next.slot], justReleased: [cur.slot] }));
-        curSlot = next.slot;
-      }
-    }
-    expect(reachedSplit).toBe(true);
+    const s0 = getStone(engine, 0);
+    const s1 = getStone(engine, s0.nextIds[0]);
+    engine.step(makeInput({ justPressed: [s0.slot], held: [s0.slot] }));
+    for (let i = 0; i < 20; i++) engine.step(makeInput({ held: [s0.slot] }));
+
+    // Pause and unpause → timer must NOT tick while waiting for hold-to-resume
+    engine.setPaused(true);
+    engine.setPaused(false);
+    const tBefore = engine.getState().elapsedTime;
+    for (let i = 0; i < 15; i++) engine.step(makeInput({ held: [] }));
+    expect(engine.getState().elapsedTime).toBe(tBefore);
+
+    // Resume holding s0, trigger wrong-key wobble, then recover into Stretching onto s1
+    engine.step(makeInput({ held: [s0.slot] }));
+    const wrong = ALL_STANDARD_SLOTS.find((k) => k !== s0.slot && k !== s1.slot)!;
+    engine.step(makeInput({ justPressed: [wrong], held: [s0.slot, wrong] }));
+    expect(engine.getState().playerState).toBe('Wobbling');
+
+    const recEv = engine.step(makeInput({ justPressed: [s1.slot], held: [s0.slot, s1.slot] }));
+    expect(recEv.some((e) => e.type === 'COMPOSED_SAVE')).toBe(true);
+    expect(engine.getState().playerState).toBe('Stretching');
   });
 
   it('Endless mode streams new stones ahead and transitions altitudeTier past stone 20', () => {
@@ -172,61 +158,47 @@ describe('GameEngine — Twister & Endless modes', () => {
     }
 
     expect(engine.getState().stonesCrossed).toBeGreaterThanOrEqual(26);
+    expect(engine.getState().milestonesCleared).toBeGreaterThanOrEqual(1);
     expect(engine.getState().altitudeTier).toBeGreaterThanOrEqual(1);
     expect(engine.getState().graph.stones.length).toBeGreaterThan(initialCount);
   });
 
-  it('Critical #2 & Important #3: Twister shortcut stone recovers from wobble and does not freeze timer on hold-to-resume', () => {
-    const engine = createGameEngine({ crossingId: 'spillway', mode: 'twister', seed: 2088, chaosKeys: false });
-    const s0 = getStone(engine, 0);
-    engine.step(makeInput({ justPressed: [s0.slot], held: [s0.slot] }));
-    for (let i = 0; i < 20; i++) engine.step(makeInput({ held: [s0.slot] }));
-
-    // Pause and unpause → timer must NOT tick while waiting for hold-to-resume
-    engine.setPaused(true);
-    engine.setPaused(false);
-    const tBefore = engine.getState().elapsedTime;
-    for (let i = 0; i < 15; i++) engine.step(makeInput({ held: [] }));
-    expect(engine.getState().elapsedTime).toBe(tBefore);
-
-    // Resume holding s0 and walk to a shortcut stone
-    engine.step(makeInput({ held: [s0.slot] }));
-    let testedShortcutRecovery = false;
-    let curSlot: LogicalSlot = s0.slot;
-    for (let iter = 0; iter < 400; iter++) {
+  it('Echo stones require two taps BEFORE the player leaps onto them', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 7777, chaosKeys: false });
+    // Advance until the next stone is an Echo stone
+    let safety = 0;
+    while (safety < 2000) {
+      safety++;
       const s = engine.getState();
-      if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+      if (s.playerState === 'BankIdle') {
+        engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
+      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
         const cur = getStone(engine, s.currentStoneId);
-        const leapChild = cur.nextIds.map((id) => getStone(engine, id)).find((n) => isLeapGap(cur, n));
-        if (leapChild) {
-          // Leap onto shortcut
-          engine.step(makeInput({ held: [], justReleased: [cur.slot] }));
-          const startZ = engine.getState().playerZ;
-          for (let f = 0; f < 5; f++) engine.step(makeInput({ held: [] }));
-          // Important #3: runner must move during Leap Gap Airborne instead of freezing
-          expect(engine.getState().playerZ).toBeGreaterThan(startZ);
-          engine.step(makeInput({ justPressed: [leapChild.slot], held: [leapChild.slot] }));
-          expect(engine.getState().currentStoneId).toBe(leapChild.id);
-
-          // Critical #2: trigger wrong-key wobble on shortcut stone, then recover with rejoin stone's slot
-          const rejoin = getStone(engine, leapChild.nextIds[0]);
-          const wrong = ALL_STANDARD_SLOTS.find((k) => k !== leapChild.slot && k !== rejoin.slot)!;
-          engine.step(makeInput({ justPressed: [wrong], held: [leapChild.slot, wrong] }));
-          expect(engine.getState().playerState).toBe('Wobbling');
-          const recEv = engine.step(makeInput({ justPressed: [rejoin.slot], held: [leapChild.slot, rejoin.slot] }));
-          expect(recEv.some((e) => e.type === 'COMPOSED_SAVE')).toBe(true);
-          expect(engine.getState().playerState).not.toBe('Falling');
-          testedShortcutRecovery = true;
-          break;
-        }
         const next = getStone(engine, cur.nextIds[0]);
-        engine.step(makeInput({ justPressed: [next.slot], held: [cur.slot, next.slot] }));
-        engine.step(makeInput({ held: [next.slot], justReleased: [cur.slot] }));
-        curSlot = next.slot;
+        if (next.type === 'echo') break;
+        engine.step(makeInput({ justPressed: [next.slot] }));
       } else {
-        engine.step(makeInput({ held: [curSlot] }));
+        engine.step(makeInput());
       }
     }
-    expect(testedShortcutRecovery).toBe(true);
+
+    const before = engine.getState();
+    const cur = getStone(engine, before.currentStoneId!);
+    const echoNext = getStone(engine, cur.nextIds[0]);
+    expect(echoNext.type).toBe('echo');
+
+    // 1st tap primes the Echo stone without leaving cur
+    const ev1 = engine.step(makeInput({ justPressed: [echoNext.slot] }));
+    expect(ev1.some((e) => e.type === 'ECHO_BOUNCE' && e.stoneId === echoNext.id)).toBe(true);
+    expect(engine.getState().playerState).toBe('Grounded');
+    expect(engine.getState().currentStoneId).toBe(cur.id);
+    expect(engine.getState().echoRemaining).toBe(1);
+
+    // 2nd tap launches the player onto the Echo stone
+    const ev2 = engine.step(makeInput({ justPressed: [echoNext.slot] }));
+    expect(ev2.some((e) => e.type === 'STEP_LAUNCH' && e.toId === echoNext.id)).toBe(true);
+    expect(engine.getState().playerState).toBe('Airborne');
+    expect(engine.getState().targetStoneId).toBe(echoNext.id);
+    expect(engine.getState().echoRemaining).toBe(0);
   });
 });

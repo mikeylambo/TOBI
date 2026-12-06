@@ -5,7 +5,7 @@ import { triggerHaptics } from './audio/haptics';
 import { createInputManager } from './input/inputManager';
 import { createSaveStore } from './persistence/saveStore';
 import { createSceneRenderer } from './render/sceneRenderer';
-import { CROSSING_CONFIGS } from './sim/crossings';
+import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
 import { createGameEngine } from './sim/engine';
 import { TUNING } from './sim/tuning';
 import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent } from './sim/types';
@@ -26,10 +26,13 @@ const parseMode = (v: string | null): GameMode =>
   v === 'stride' || v === 'twister' ? v : 'flow';
 
 const parseCrossing = (v: string | null): CrossingId =>
-  v === 'spillway' || v === 'cloud' || v === 'endless' ? v : 'ford';
+  v === 'ford' || v === 'spillway' || v === 'cloud' || v === 'daily' || v === 'endless'
+    ? v
+    : 'endless';
 
 const initialMode = parseMode(params.get('mode'));
 const initialCrossing = parseCrossing(params.get('crossing'));
+const initialStage = Math.max(1, Math.min(3, Number(params.get('stage')) || 1));
 const initialChaos = params.get('chaos') === '1';
 const initialSeed = Number(params.get('seed')) || CROSSING_CONFIGS[initialCrossing].defaultSeed;
 
@@ -47,10 +50,16 @@ audio.setVolumes(
 );
 
 const renderer = createSceneRenderer(canvas);
-window.addEventListener('resize', () => renderer.resize());
+const handleViewportResize = (): void => {
+  renderer.resize();
+};
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 120));
+window.visualViewport?.addEventListener('resize', handleViewportResize);
 
 let engine = createGameEngine({
   crossingId: initialCrossing,
+  stage: initialStage,
   mode: initialMode,
   seed: initialSeed,
   chaosKeys: initialChaos,
@@ -58,45 +67,78 @@ let engine = createGameEngine({
 });
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
 
-const startRun = (mode: GameMode, crossingId: CrossingId, chaosKeys: boolean, seedOverride?: number): void => {
-  const seed = seedOverride ?? CROSSING_CONFIGS[crossingId].defaultSeed;
+const getPbStoneFor = (crossingId: CrossingId, mode: GameMode): number => {
+  if (crossingId === 'endless') return saveData.endlessBest[mode]?.stones ?? 0;
+  if (crossingId === 'daily') return saveData.dailyBest[`${getDailyDateKey()}:${mode}`]?.stones ?? 0;
+  return 0;
+};
+
+let runStartPbStones = 0;
+
+const startRun = (
+  mode: GameMode,
+  crossingId: CrossingId,
+  stage: number,
+  chaosKeys: boolean,
+  seedOverride?: number
+): void => {
+  const seed =
+    seedOverride ??
+    (crossingId === 'daily' ? getDailySeed() : CROSSING_CONFIGS[crossingId].defaultSeed);
+  runStartPbStones = getPbStoneFor(crossingId, mode);
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
+    stage,
     mode,
     seed,
     chaosKeys,
     extendedWobble: saveData.settings.extendedWobble,
   });
-  renderer.syncCrossing(engine.getState().graph, crossingId);
-  screenController.setSelection(mode, crossingId, chaosKeys);
+  renderer.syncCrossing(engine.getState().graph, crossingId, runStartPbStones);
+  screenController.setRunSummary(null);
+  screenController.setSelection(mode, crossingId, stage, chaosKeys);
   screenController.setScreen('playing');
+  audio.setSuspended(false);
   inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
 };
 
+const advanceToNextStage = (): void => {
+  const s = engine.getState();
+  if (s.crossingId === 'endless') {
+    startRun(s.mode, s.crossingId, 1, s.chaosKeys, s.seed);
+    return;
+  }
+  if (s.stage < 3) {
+    startRun(s.mode, s.crossingId, s.stage + 1, s.chaosKeys);
+  } else {
+    const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
+    startRun(s.mode, next, 1, s.chaosKeys);
+  }
+};
+
 const screenController = createScreenController(uiRoot, {
-  onStartRun: (mode, crossingId, chaosKeys) => startRun(mode, crossingId, chaosKeys),
+  onStartRun: (mode, crossingId, stage, chaosKeys) => startRun(mode, crossingId, stage, chaosKeys),
   onRetry: () => {
     const s = engine.getState();
-    startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
   },
-  onNextCrossing: () => {
-    const s = engine.getState();
-    const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
-    startRun(s.mode, next, s.chaosKeys);
-  },
+  onNextStage: () => advanceToNextStage(),
   onPause: () => {
     engine.setPaused(true);
+    audio.setSuspended(true);
     inputManager.clearTouch();
     screenController.setScreen('paused');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   },
   onResume: () => {
     engine.setPaused(false);
+    audio.setSuspended(false);
     screenController.setScreen('playing');
   },
-  onReturnHub: () => {
+  onReturnMenu: () => {
     engine.setPaused(true);
+    audio.setSuspended(false);
     inputManager.clearTouch();
     screenController.setScreen('hub');
   },
@@ -112,22 +154,31 @@ const screenController = createScreenController(uiRoot, {
     inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
     engine.setExtendedWobble(saveData.settings.extendedWobble);
   },
+  onSetPlayerName: (name) => {
+    saveData = saveStore.setPlayerName(name);
+  },
   onUserGesture: () => audio.unlock(),
 });
 
-screenController.setSelection(initialMode, initialCrossing, initialChaos);
+screenController.setSelection(initialMode, initialCrossing, initialStage, initialChaos);
 // YouTube Playables zero-friction entry: boot straight into gameplay unless ?menu=1
 inputManager.setMenuGuardFrames(24);
 if (params.get('menu') !== '1') {
-  startRun(initialMode, initialCrossing, initialChaos, initialSeed);
+  startRun(initialMode, initialCrossing, initialStage, initialChaos, initialSeed);
 }
 
-// Focus loss auto-pause (§20)
+// Focus loss auto-pause + audio suspend (§20)
 window.addEventListener('blur', () => {
+  audio.setSuspended(true);
   if (screenController.getScreen() === 'playing') {
     engine.setPaused(true);
     screenController.setScreen('paused');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  }
+});
+window.addEventListener('focus', () => {
+  if (screenController.getScreen() !== 'paused') {
+    audio.setSuspended(false);
   }
 });
 
@@ -141,16 +192,20 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   }
 
   if (screen === 'title' && frame.confirmPressed) {
-    const sel = screenController.getSelection();
-    startRun(sel.mode, sel.crossingId, sel.chaosKeys);
+    screenController.setScreen('hub');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   } else if (screen === 'hub') {
+    if (frame.pausePressed) {
+      screenController.setScreen('title');
+      inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+    }
     if (frame.justPressed.includes('L0')) screenController.cycleMode(-1);
     if (frame.justPressed.includes('L3')) screenController.cycleMode(1);
     if (frame.justPressed.includes('L1')) screenController.cycleCrossing(1);
     if (frame.justPressed.includes('L2')) screenController.cycleCrossing(-1);
     if (frame.confirmPressed) {
       const sel = screenController.getSelection();
-      startRun(sel.mode, sel.crossingId, sel.chaosKeys);
+      startRun(sel.mode, sel.crossingId, sel.stage, sel.chaosKeys);
     }
   } else if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
@@ -164,25 +219,46 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
 
       for (const ev of events) {
         if (ev.type === 'LAND') {
+          const stNow = engine.getState();
           if (!saveData.onboarding.steppedFirst) saveData = saveStore.markOnboarding('steppedFirst');
-          if (engine.getState().mode === 'stride' && !saveData.onboarding.seenStride) {
+          if (stNow.stonesCrossed >= 3 && !saveData.onboarding.completedIntro) {
+            saveData = saveStore.markOnboarding('completedIntro');
+          }
+          const landedStone = stNow.graph.stones.find((s) => s.id === ev.stoneId);
+          if (landedStone?.type === 'sinker' && !saveData.onboarding.seenSinker) {
+            saveData = saveStore.markOnboarding('seenSinker');
+          } else if (landedStone?.type === 'echo' && !saveData.onboarding.seenEcho) {
+            saveData = saveStore.markOnboarding('seenEcho');
+          } else if (landedStone?.type === 'mist' && !saveData.onboarding.seenMist) {
+            saveData = saveStore.markOnboarding('seenMist');
+          }
+          if (stNow.mode === 'stride' && !saveData.onboarding.seenStride) {
             saveData = saveStore.markOnboarding('seenStride');
           }
-          if (engine.getState().mode === 'twister' && !saveData.onboarding.seenTwister) {
+          if (stNow.mode === 'twister' && !saveData.onboarding.seenTwister) {
             saveData = saveStore.markOnboarding('seenTwister');
           }
-          if (engine.getState().crossingId === 'endless') {
+          if (stNow.crossingId === 'endless') {
             saveData = saveStore.recordEndlessScore(
-              engine.getState().mode,
-              engine.getState().stonesCrossed,
-              engine.getState().score
+              stNow.mode,
+              stNow.stonesCrossed,
+              stNow.score
+            );
+          } else if (stNow.crossingId === 'daily') {
+            saveData = saveStore.recordDailyScore(
+              getDailyDateKey(),
+              stNow.mode,
+              stNow.stonesCrossed,
+              stNow.score
             );
           }
+        } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
+          saveData = saveStore.markOnboarding('seenEcho');
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {
           const st = engine.getState();
-          if (st.crossingId !== 'endless') {
+          if (st.crossingId !== 'endless' && st.crossingId !== 'daily') {
             saveData = saveStore.recordCrossingClear(st.crossingId, st.mode, {
               timeSec: ev.timeSec,
               score: ev.score,
@@ -193,8 +269,28 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         }
       }
 
-      // Let the player savor the heroic victory leap + Torii fireworks before showing Results
+      // Show Endless/Daily Run Summary right after splash
       const stAfter = engine.getState();
+      const minStonesForSummary = stAfter.crossingId === 'daily' ? 3 : 10;
+      if (
+        (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
+        stAfter.playerState === 'Falling' &&
+        stAfter.splashTimer >= 0.55 &&
+        (stAfter.stonesCrossed >= minStonesForSummary || stAfter.stonesCrossed > runStartPbStones)
+      ) {
+        screenController.setRunSummary({
+          isNewBest: stAfter.stonesCrossed > runStartPbStones && stAfter.stonesCrossed > 0,
+          stones: stAfter.stonesCrossed,
+          milestones: stAfter.milestonesCleared,
+          score: stAfter.score,
+          maxFlow: stAfter.maxFlow,
+        });
+        engine.setPaused(true);
+        screenController.setScreen('results');
+        inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+      }
+
+      // Let the player savor the heroic victory leap + Torii fireworks before showing Results
       if (stAfter.playerState === 'Cleared' && stAfter.clearTimer >= 1.35) {
         screenController.setScreen('results');
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
@@ -204,27 +300,28 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     if (frame.pausePressed || frame.confirmPressed) {
       screenController.clearDisconnectBanner();
       engine.setPaused(false);
+      audio.setSuspended(false);
       screenController.setScreen('playing');
     } else if (frame.retryPressed) {
       screenController.clearDisconnectBanner();
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
     }
   } else if (screen === 'results') {
     if (frame.retryPressed) {
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.seed);
     } else if (frame.confirmPressed) {
-      const s = engine.getState();
-      if (s.crossingId === 'ford' || s.crossingId === 'spillway') {
-        const next: CrossingId = s.crossingId === 'ford' ? 'spillway' : 'cloud';
-        startRun(s.mode, next, s.chaosKeys);
-      } else {
-        startRun(s.mode, s.crossingId, s.chaosKeys, s.seed);
-      }
+      advanceToNextStage();
     }
   } else if (screen === 'settings' && (frame.pausePressed || frame.confirmPressed)) {
     screenController.closeSettings();
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'howto' && (frame.pausePressed || frame.confirmPressed)) {
+    screenController.closeHowTo();
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'leaderboard' && frame.pausePressed) {
+    screenController.setScreen('hub');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
 
@@ -249,7 +346,7 @@ window.__GAME = {
   getScreen: () => screenController.getScreen(),
   getGlyph: (slot) => inputManager.getGlyphLabel(slot),
   selectRun: (mode, crossingId, seed, chaosKeys = false) =>
-    startRun(mode, crossingId, chaosKeys, seed),
+    startRun(mode, crossingId, 1, chaosKeys, seed),
   step: (frames: number) => {
     let allEvents: SimEvent[] = [];
     let lastFrame: InputFrame | null = null;
@@ -298,6 +395,8 @@ const loop = (now: number): void => {
     lastFrame = frame;
     accumulator -= TUNING.DT;
   }
+
+  audio.updatePulse(engine.getState(), rawDt);
 
   renderer.render(
     engine.getState(),

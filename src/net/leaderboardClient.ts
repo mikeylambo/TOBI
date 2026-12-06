@@ -1,0 +1,83 @@
+import type { GameMode } from '../sim/types';
+
+export interface DailyLeaderboardEntry {
+  name: string;
+  stones: number;
+  score: number;
+  milestones: number;
+  updatedAt: number;
+}
+
+export interface DailyLeaderboardResponse {
+  date: string;
+  mode: GameMode;
+  persistent: boolean;
+  entries: DailyLeaderboardEntry[];
+  offline?: boolean;
+}
+
+export interface DailySubmitResponse {
+  ok: boolean;
+  rank: number | null;
+  entries: DailyLeaderboardEntry[];
+  offline?: boolean;
+}
+
+const ENDPOINT = '/api/daily-leaderboard';
+
+async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 4500): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchDailyLeaderboard(
+  date: string,
+  mode: GameMode
+): Promise<DailyLeaderboardResponse> {
+  try {
+    const res = await fetchWithTimeout(
+      `${ENDPOINT}?date=${encodeURIComponent(date)}&mode=${encodeURIComponent(mode)}`
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as DailyLeaderboardResponse;
+    return {
+      date,
+      mode,
+      persistent: Boolean(data.persistent),
+      entries: Array.isArray(data.entries) ? data.entries : [],
+    };
+  } catch {
+    return { date, mode, persistent: false, entries: [], offline: true };
+  }
+}
+
+export async function submitDailyScore(payload: {
+  date: string;
+  mode: GameMode;
+  name: string;
+  stones: number;
+  score: number;
+  milestones: number;
+}): Promise<DailySubmitResponse> {
+  try {
+    const res = await fetchWithTimeout(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as DailySubmitResponse;
+    return {
+      ok: Boolean(data.ok),
+      rank: typeof data.rank === 'number' ? data.rank : null,
+      entries: Array.isArray(data.entries) ? data.entries : [],
+    };
+  } catch {
+    return { ok: false, rank: null, entries: [], offline: true };
+  }
+}

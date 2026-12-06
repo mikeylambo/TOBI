@@ -1,8 +1,8 @@
 export type GameMode = 'flow' | 'stride' | 'twister';
 
-export type CrossingId = 'ford' | 'spillway' | 'cloud' | 'endless';
+export type CrossingId = 'endless' | 'daily' | 'ford' | 'spillway' | 'cloud';
 
-export type StoneType = 'stable' | 'sinker' | 'mossy';
+export type StoneType = 'stable' | 'sinker' | 'echo' | 'mist';
 
 export type HandSide = 'left' | 'right';
 
@@ -46,6 +46,7 @@ export interface StoneNode {
 
 export interface CrossingGraph {
   crossingId: CrossingId;
+  stage: number;
   seed: number;
   mode: GameMode;
   chaosKeys: boolean;
@@ -69,6 +70,8 @@ export interface InputFrame {
 export type SimEvent =
   | { type: 'STEP_LAUNCH'; fromId: number | null; toId: number; isShortcut: boolean; oneLegHop: boolean; flowMultiplier: number }
   | { type: 'LAND'; stoneId: number; stoneType: StoneType; flowMultiplier: number; isShortcut: boolean }
+  | { type: 'ECHO_BOUNCE'; stoneId: number }
+  | { type: 'MILESTONE_GATE'; gateIndex: number; stoneIndex: number; x: number; y: number; z: number }
   | { type: 'STRETCH_START'; backId: number; frontId: number }
   | { type: 'STRETCH_SETTLE'; stoneId: number; settledBack: boolean }
   | { type: 'WOBBLE_START'; stoneId: number; reason: 'wrong_key' | 'mash' | 'tangle'; wrongSlot?: LogicalSlot }
@@ -80,6 +83,7 @@ export type SimEvent =
 
 export interface GameState {
   crossingId: CrossingId;
+  stage: number;
   mode: GameMode;
   seed: number;
   chaosKeys: boolean;
@@ -105,6 +109,8 @@ export interface GameState {
   wobbleMax: number;
   wobbleReason: 'wrong_key' | 'mash' | 'tangle' | null;
   sinkElapsed: number;
+  echoRemaining: number;
+  milestonesCleared: number;
   leapTimer: number;
   splashTimer: number;
   clearTimer: number;

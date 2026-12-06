@@ -1,5 +1,10 @@
-import { CROSSING_CONFIGS } from '../sim/crossings';
+import { CROSSING_CONFIGS, getDailyDateKey } from '../sim/crossings';
 import { GAME_TITLE } from '../sim/tuning';
+import {
+  fetchDailyLeaderboard,
+  submitDailyScore,
+  type DailyLeaderboardEntry,
+} from '../net/leaderboardClient';
 import type {
   CrossingId,
   GameMode,
@@ -11,28 +16,48 @@ import type {
 } from '../sim/types';
 import type { SaveData, SaveSettings } from '../persistence/saveStore';
 
-export type ScreenName = 'title' | 'hub' | 'playing' | 'paused' | 'results' | 'settings';
+export type ScreenName =
+  | 'title'
+  | 'hub'
+  | 'playing'
+  | 'paused'
+  | 'results'
+  | 'settings'
+  | 'howto'
+  | 'leaderboard';
 
 export interface ScreenCallbacks {
-  onStartRun(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
+  onStartRun(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
   onRetry(): void;
-  onNextCrossing(): void;
+  onNextStage(): void;
   onPause(): void;
   onResume(): void;
-  onReturnHub(): void;
+  onReturnMenu(): void;
   onTouchDown(slot: StandardSlot, pointerId: number): void;
   onTouchUp(pointerId: number): void;
   onUpdateSettings(partial: Partial<SaveSettings>): void;
+  onSetPlayerName(name: string): void;
   onUserGesture(): void;
+}
+
+export interface RunSummaryMeta {
+  isNewBest: boolean;
+  stones: number;
+  milestones: number;
+  score: number;
+  maxFlow: number;
 }
 
 export interface ScreenController {
   getScreen(): ScreenName;
   setScreen(screen: ScreenName): void;
-  openSettingsFrom(origin: 'hub' | 'paused'): void;
+  setRunSummary(summary: RunSummaryMeta | null): void;
+  openSettingsFrom(origin: 'title' | 'hub' | 'paused'): void;
   closeSettings(): void;
-  setSelection(mode: GameMode, crossingId: CrossingId, chaosKeys: boolean): void;
-  getSelection(): { mode: GameMode; crossingId: CrossingId; chaosKeys: boolean };
+  openHowToFrom(origin: 'title' | 'hub' | 'paused'): void;
+  closeHowTo(): void;
+  setSelection(mode: GameMode, crossingId: CrossingId, stage: number, chaosKeys: boolean): void;
+  getSelection(): { mode: GameMode; crossingId: CrossingId; stage: number; chaosKeys: boolean };
   cycleMode(delta: number): void;
   cycleCrossing(delta: number): void;
   clearDisconnectBanner(): void;
@@ -49,17 +74,18 @@ export interface ScreenController {
 }
 
 const MODE_LABELS: Record<GameMode, { title: string; desc: string }> = {
-  flow: { title: 'Flow', desc: 'Tap & cadence momentum' },
-  stride: { title: 'Stride', desc: 'Left hand = Left foot · Right hand = Right foot' },
-  twister: { title: 'Twister', desc: 'Hold to stay planted · Stretch to next stone' },
+  flow: { title: 'Flow', desc: 'Find your cadence and build momentum across the stones.' },
+  stride: { title: 'Stride', desc: 'Left foot, right foot. Pure focus and balance.' },
+  twister: { title: 'Twister', desc: 'Hold your footing as you stretch from stone to stone.' },
 };
 
-const CROSSING_ORDER: CrossingId[] = ['ford', 'spillway', 'cloud', 'endless'];
+const CROSSING_ORDER: CrossingId[] = ['endless', 'daily'];
 const BIOME_ACCENTS: Record<CrossingId, string> = {
-  ford: '#137a8c',
+  endless: '#137a8c',
+  daily: '#7c3aed',
+  ford: '#22a699',
   spillway: '#d97706',
   cloud: '#e06238',
-  endless: '#6366f1',
 };
 
 const WORDMARK_EMBLEM_SVG = `
@@ -75,16 +101,50 @@ export function createScreenController(
   callbacks: ScreenCallbacks
 ): ScreenController {
   let screen: ScreenName = 'title';
-  let settingsOrigin: 'hub' | 'paused' = 'hub';
+  let settingsOrigin: 'title' | 'hub' | 'paused' = 'hub';
+  let howToOrigin: 'title' | 'hub' | 'paused' = 'hub';
+  let howToTab: 'basics' | 'stones' = 'basics';
   let splashShown = false;
   let selectedMode: GameMode = 'flow';
-  let selectedCrossing: CrossingId = 'ford';
+  let selectedCrossing: CrossingId = 'endless';
+  let selectedStage = 1;
   let selectedChaos = false;
   let lastRenderedKey = '';
   let calloutText = '';
   let calloutTimer = 0;
   let postSplashTip = '';
   let disconnectBanner = false;
+  let runSummary: RunSummaryMeta | null = null;
+  let lbEntries: DailyLeaderboardEntry[] = [];
+  let lbLoading = false;
+  let lbOffline = false;
+  let lbLoadedKey = '';
+  let lbSubmittedRank: number | null = null;
+  let lbSubmitting = false;
+  let lbMode: GameMode = 'flow';
+
+  const loadDailyBoard = (mode: GameMode, force = false): void => {
+    const date = getDailyDateKey();
+    const key = `${date}:${mode}`;
+    if (!force && lbLoadedKey === key && !lbLoading) return;
+    lbLoadedKey = key;
+    lbLoading = true;
+    lbOffline = false;
+    lastRenderedKey = '';
+    void fetchDailyLeaderboard(date, mode).then((res) => {
+      if (lbLoadedKey !== key) return;
+      lbLoading = false;
+      lbEntries = res.entries;
+      lbOffline = Boolean(res.offline);
+      lastRenderedKey = '';
+    });
+  };
+
+  const isTouchDevice = (): boolean =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0 ||
+      new URLSearchParams(window.location.search).get('touch') === '1');
 
   const setScreen = (next: ScreenName): void => {
     if (screen !== next) {
@@ -93,13 +153,22 @@ export function createScreenController(
     }
   };
 
-  const openSettingsFrom = (origin: 'hub' | 'paused'): void => {
+  const openSettingsFrom = (origin: 'title' | 'hub' | 'paused'): void => {
     settingsOrigin = origin;
     setScreen('settings');
   };
 
   const closeSettings = (): void => {
     setScreen(settingsOrigin);
+  };
+
+  const openHowToFrom = (origin: 'title' | 'hub' | 'paused'): void => {
+    howToOrigin = origin;
+    setScreen('howto');
+  };
+
+  const closeHowTo = (): void => {
+    setScreen(howToOrigin);
   };
 
   const renderStaticScreen = (save: SaveData, state: Readonly<GameState>): void => {
@@ -125,92 +194,119 @@ export function createScreenController(
               ${WORDMARK_EMBLEM_SVG}
               <h1 class="tobi-wordmark-text">${GAME_TITLE}</h1>
             </div>
-            <div class="tobi-jp-tag">飛び石 · READ AHEAD · STAY COMPOSED · KEEP DRY</div>
+            <div class="tobi-jp-tag">飛び石 · CROSS THE CURRENT</div>
           </div>
           <div class="tobi-hero-dock">
             <p class="tobi-hero-caption">
-              Three tactile stepping-stone modes across sunlit rivers &amp; floating sky-stones.<br/>
-              Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) · Gamepad · Mobile Touch
+              Step in rhythm. Keep your balance. Reach the sky.
             </p>
             <div class="tobi-row" style="margin:4px 0 0;">
-              <button class="tobi-btn primary-glow" id="btn-quick-play">PLAY NOW</button>
-              <button class="tobi-btn secondary" id="btn-enter">CROSSINGS</button>
+              <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
+              <button class="tobi-btn secondary" id="btn-title-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
             </div>
           </div>
         </div>
       `;
-      root.querySelector('#btn-quick-play')?.addEventListener('click', () => {
-        callbacks.onUserGesture();
-        callbacks.onStartRun(selectedMode, selectedCrossing, selectedChaos);
-      });
       root.querySelector('#btn-enter')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         setScreen('hub');
       });
+      root.querySelector('#btn-title-howto')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        openHowToFrom('title');
+      });
       root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
-        openSettingsFrom('hub');
+        openSettingsFrom('title');
       });
       return;
     }
 
     if (screen === 'hub') {
+      if (selectedMode === 'twister' && !save.twisterUnlocked) {
+        selectedMode = 'flow';
+      }
       const modeBtns = (['flow', 'stride', 'twister'] as GameMode[])
-        .map(
-          (m) => `
-          <button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">
-            ${MODE_LABELS[m].title}
-          </button>`
-        )
+        .map((m) => {
+          if (m === 'twister' && !save.twisterUnlocked) {
+            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 100 stones in Endless or Daily to unlock">🔒 Twister (100)</button>`;
+          }
+          return `<button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">${MODE_LABELS[m].title}</button>`;
+        })
         .join('');
 
+      const todayKey = getDailyDateKey();
+      if (selectedCrossing !== 'endless' && selectedCrossing !== 'daily') {
+        selectedCrossing = 'endless';
+      }
       const crossingCards = CROSSING_ORDER.map((cid) => {
         const cfg = CROSSING_CONFIGS[cid];
-        const rec = cid === 'endless' ? null : save.records[`${cid}:${selectedMode}`];
         const endRec = cid === 'endless' ? save.endlessBest[selectedMode] : null;
-        const badge = rec?.dryshod
-          ? `<span class="tobi-badge">DRYSHOD</span>`
-          : rec
-            ? `<span class="tobi-badge" style="background:#137a8c">${rec.bestTimeSec.toFixed(1)}s</span>`
-            : endRec && endRec.stones > 0
-              ? `<span class="tobi-badge" style="background:#137a8c">${endRec.stones} stones</span>`
-              : '';
+        const dailyRec = cid === 'daily' ? save.dailyBest[`${todayKey}:${selectedMode}`] : null;
+        const badge =
+          endRec && endRec.stones > 0
+            ? `<span class="tobi-badge" style="background:#137a8c">PB ${endRec.stones}</span>`
+            : dailyRec && dailyRec.stones > 0
+              ? `<span class="tobi-badge" style="background:#7c3aed">${dailyRec.stones}</span>`
+              : cid === 'daily'
+                ? `<span class="tobi-badge" style="background:#7c3aed">${todayKey.slice(5)}</span>`
+                : '';
         return `
           <div class="tobi-crossing-card ${selectedCrossing === cid ? 'selected' : ''}" style="--biome-accent:${BIOME_ACCENTS[cid]}" data-crossing="${cid}">
             <div class="tobi-crossing-title"><span>${cfg.name}</span>${badge}</div>
-            <div class="tobi-crossing-sub">${cfg.subtitle}</div>
           </div>
         `;
       }).join('');
 
-      const chaosBtn = save.chaosKeysUnlocked
-        ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
-             Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
-           </button>`
-        : `<div style="font-size:12px;color:#525d68;margin-bottom:10px;">
-             Clear 2 crossings or reach 30 Endless stones to unlock <strong>Chaos Keys (26-Key)</strong>
-           </div>`;
+      const stagePickerHtml = '';
+
+      const touch = isTouchDevice();
+      const chaosBtn = touch
+        ? !save.twisterUnlocked
+          ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
+          : ''
+        : save.chaosKeysUnlocked
+          ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
+               Full Keyboard Mode: ${selectedChaos ? 'ON' : 'OFF'}
+             </button>`
+          : !save.twisterUnlocked
+            ? `<div style="font-size:12px;color:#525d68;margin-bottom:6px;">Reach 100 stones to unlock <strong>Twister</strong></div>`
+            : '';
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
           <div class="tobi-card">
-            <div class="tobi-card-brand">
-              ${WORDMARK_EMBLEM_SVG}
-              <h2 class="tobi-card-title">${GAME_TITLE}</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <button class="tobi-btn secondary" id="btn-back-title" style="padding:7px 14px;font-size:11px;">← TITLE</button>
+              <div class="tobi-card-brand" style="margin:0;">
+                ${WORDMARK_EMBLEM_SVG}
+                <h2 class="tobi-card-title">${GAME_TITLE}</h2>
+              </div>
+              <button class="tobi-btn secondary" id="btn-menu-howto" style="padding:7px 14px;font-size:11px;">HOW TO</button>
             </div>
-            <div style="font-size:13px;color:#525d68;margin-bottom:10px;">${MODE_LABELS[selectedMode].desc}</div>
+            <div style="font-size:13px;color:#525d68;margin-bottom:8px;">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-row">${modeBtns}</div>
             <div class="tobi-grid">${crossingCards}</div>
+            ${stagePickerHtml}
             ${chaosBtn}
-            <div class="tobi-row" style="margin-top:14px;">
-              <button class="tobi-btn primary-glow" id="btn-start">START CROSSING</button>
+            <div class="tobi-row" style="margin-top:12px;">
+              <button class="tobi-btn primary-glow" id="btn-start">START</button>
+              ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">🏆 BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
         </div>
       `;
 
+      root.querySelector('#btn-back-title')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        setScreen('title');
+      });
+      root.querySelector('#btn-menu-howto')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        openHowToFrom('hub');
+      });
       root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           callbacks.onUserGesture();
@@ -222,6 +318,14 @@ export function createScreenController(
         card.addEventListener('click', () => {
           callbacks.onUserGesture();
           selectedCrossing = card.dataset.crossing as CrossingId;
+          selectedStage = 1;
+          lastRenderedKey = '';
+        });
+      });
+      root.querySelectorAll<HTMLButtonElement>('[data-stage]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          callbacks.onUserGesture();
+          selectedStage = Number(btn.dataset.stage) || 1;
           lastRenderedKey = '';
         });
       });
@@ -232,7 +336,13 @@ export function createScreenController(
       });
       root.querySelector('#btn-start')?.addEventListener('click', () => {
         callbacks.onUserGesture();
-        callbacks.onStartRun(selectedMode, selectedCrossing, selectedChaos);
+        callbacks.onStartRun(selectedMode, selectedCrossing, selectedStage, selectedChaos);
+      });
+      root.querySelector('#btn-daily-lb')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        lbMode = selectedMode;
+        loadDailyBoard(lbMode, true);
+        setScreen('leaderboard');
       });
       root.querySelector('#btn-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -252,8 +362,9 @@ export function createScreenController(
               <button class="tobi-btn secondary" id="btn-retry">RETRY</button>
             </div>
             <div class="tobi-row" style="margin-top:6px;">
+              <button class="tobi-btn secondary" id="btn-pause-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-pause-settings">SETTINGS</button>
-              <button class="tobi-btn secondary" id="btn-hub">HUB</button>
+              <button class="tobi-btn secondary" id="btn-hub">MENU</button>
             </div>
           </div>
         </div>
@@ -266,81 +377,208 @@ export function createScreenController(
         disconnectBanner = false;
         callbacks.onRetry();
       });
+      root.querySelector('#btn-pause-howto')?.addEventListener('click', () => {
+        openHowToFrom('paused');
+      });
       root.querySelector('#btn-pause-settings')?.addEventListener('click', () => {
         openSettingsFrom('paused');
       });
       root.querySelector('#btn-hub')?.addEventListener('click', () => {
         disconnectBanner = false;
-        callbacks.onReturnHub();
+        callbacks.onReturnMenu();
       });
       return;
     }
 
     if (screen === 'results') {
       const cfg = CROSSING_CONFIGS[state.crossingId];
-      const hasNext = state.crossingId === 'ford' || state.crossingId === 'spillway';
+      const isEndlessOrDaily = state.crossingId === 'endless' || state.crossingId === 'daily';
+
+      if (isEndlessOrDaily) {
+        const stones = runSummary?.stones ?? state.stonesCrossed;
+        const milestones = runSummary?.milestones ?? state.milestonesCleared;
+        const score = runSummary?.score ?? state.score;
+        const maxFlow = runSummary?.maxFlow ?? state.maxFlow;
+        const isNewBest = Boolean(runSummary?.isNewBest);
+        const dateKey = getDailyDateKey();
+        const isDaily = state.crossingId === 'daily';
+        const dateLabel = isDaily ? ` · ${dateKey}` : '';
+        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · ⚡×${maxFlow} · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
+
+        if (isDaily) {
+          loadDailyBoard(state.mode);
+        }
+
+        const lbRowsHtml = lbLoading
+          ? `<div class="tobi-lb-empty">Loading today’s standings…</div>`
+          : lbOffline
+            ? `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`
+            : lbEntries.length === 0
+              ? `<div class="tobi-lb-empty">No scores posted yet today — claim #1!</div>`
+              : lbEntries
+                  .slice(0, 5)
+                  .map(
+                    (entry, idx) => `
+                  <div class="tobi-lb-row ${save.playerName && entry.name === save.playerName ? 'me' : ''}">
+                    <span class="tobi-lb-rank">#${idx + 1}</span>
+                    <span class="tobi-lb-name">${entry.name}</span>
+                    <span class="tobi-lb-meta">${entry.stones} stones · ${entry.score.toLocaleString()}</span>
+                  </div>`
+                  )
+                  .join('');
+
+        const dailyBoardHtml = isDaily
+          ? `
+            <div class="tobi-lb-box">
+              <div class="tobi-lb-header">DAILY STANDINGS · ${MODE_LABELS[state.mode].title.toUpperCase()}</div>
+              ${lbRowsHtml}
+              ${
+                lbSubmittedRank !== null
+                  ? `<div class="tobi-lb-posted">POSTED! RANK #${lbSubmittedRank} TODAY</div>`
+                  : stones >= 1
+                    ? `<form class="tobi-lb-form" id="daily-lb-form">
+                        <input class="tobi-lb-input" id="daily-lb-name" type="text" maxlength="14" placeholder="YOUR NAME" value="${save.playerName}" autocomplete="off" />
+                        <button class="tobi-btn active" type="submit" id="btn-post-score" ${lbSubmitting ? 'disabled' : ''}>${lbSubmitting ? 'POSTING…' : 'POST'}</button>
+                      </form>`
+                    : ''
+              }
+            </div>`
+          : '';
+
+        root.innerHTML = `
+          <div class="tobi-overlay" data-screen="results">
+            <div class="tobi-card" style="max-width:480px;">
+              <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</div>
+              <h2 style="margin:0 0 10px;font-size:26px;font-weight:900;">
+                ${isNewBest ? 'NEW PERSONAL BEST!' : 'RUN COMPLETE'}
+              </h2>
+              <div class="tobi-row" style="gap:8px;margin-bottom:12px;">
+                <div class="tobi-pill">${stones} STONES</div>
+                <div class="tobi-pill">⛩️ ×${milestones}</div>
+                <div class="tobi-pill">${score.toLocaleString()} PTS</div>
+              </div>
+              ${dailyBoardHtml}
+              <div class="tobi-row">
+                <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
+                <button class="tobi-btn secondary" id="btn-share-res">SHARE</button>
+                <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
+              </div>
+            </div>
+          </div>
+        `;
+        root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
+        root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
+        root.querySelector('#btn-share-res')?.addEventListener('click', (e) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          if (navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(shareText).then(() => {
+              btn.textContent = 'COPIED!';
+            });
+          } else {
+            btn.textContent = 'COPIED!';
+          }
+        });
+        const nameInput = root.querySelector<HTMLInputElement>('#daily-lb-name');
+        nameInput?.addEventListener('keydown', (e) => e.stopPropagation());
+        nameInput?.addEventListener('keyup', (e) => e.stopPropagation());
+        root.querySelector<HTMLFormElement>('#daily-lb-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (lbSubmitting) return;
+          const rawName = (nameInput?.value ?? '').trim() || 'RUNNER';
+          callbacks.onSetPlayerName(rawName);
+          lbSubmitting = true;
+          lastRenderedKey = '';
+          void submitDailyScore({
+            date: dateKey,
+            mode: state.mode,
+            name: rawName,
+            stones,
+            score,
+            milestones,
+          }).then((res) => {
+            lbSubmitting = false;
+            if (res.ok) {
+              lbEntries = res.entries;
+              lbSubmittedRank = res.rank ?? 1;
+              lbOffline = false;
+            } else {
+              lbOffline = Boolean(res.offline);
+            }
+            lastRenderedKey = '';
+          });
+        });
+        return;
+      }
+
+      const hasNext = !(state.crossingId === 'cloud' && state.stage >= 3);
+      const nextLabel = state.stage < 3 ? `STAGE ${state.stage + 1}` : 'NEXT CROSSING';
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="results">
           <div class="tobi-card" style="max-width:480px;">
-            <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · ${MODE_LABELS[state.mode].title}</div>
-            <h2 style="margin:0 0 12px;font-size:32px;font-weight:900;">
-              ${state.dryshod ? 'DRYSHOD CLEAR!' : 'CROSSING CLEAR!'}
+            <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · Stage ${state.stage} · ${MODE_LABELS[state.mode].title}</div>
+            <h2 style="margin:0 0 12px;font-size:30px;font-weight:900;">
+              STAGE CLEAR!
             </h2>
-            <div class="tobi-row" style="gap:18px;margin-bottom:18px;">
+            <div class="tobi-row" style="gap:14px;margin-bottom:18px;">
               <div class="tobi-pill">TIME ${state.elapsedTime.toFixed(2)}s</div>
               <div class="tobi-pill">SCORE ${state.score}</div>
               <div class="tobi-pill">MAX FLOW ×${state.maxFlow}</div>
             </div>
             <div class="tobi-row">
-              ${hasNext ? `<button class="tobi-btn" id="btn-next">NEXT CROSSING</button>` : ''}
-              <button class="tobi-btn ${hasNext ? 'secondary' : ''}" id="btn-retry-res">RETRY</button>
-              <button class="tobi-btn secondary" id="btn-hub-res">HUB</button>
+              ${hasNext ? `<button class="tobi-btn primary-glow" id="btn-next">${nextLabel}</button>` : ''}
+              <button class="tobi-btn ${hasNext ? 'secondary' : 'primary-glow'}" id="btn-retry-res">RETRY</button>
+              <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
             </div>
           </div>
         </div>
       `;
-      root.querySelector('#btn-next')?.addEventListener('click', () => callbacks.onNextCrossing());
+      root.querySelector('#btn-next')?.addEventListener('click', () => callbacks.onNextStage());
       root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
-      root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnHub());
+      root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
       return;
     }
 
     if (screen === 'settings') {
       const s = save.settings;
+      const touch = isTouchDevice();
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="settings">
           <div class="tobi-card" style="max-width:480px;text-align:left;">
-            <h2 style="margin:0 0 14px;text-align:center;font-weight:900;">SETTINGS</h2>
+            <h2 class="tobi-card-title" style="margin:0 0 14px;text-align:center;">SETTINGS</h2>
             <div class="tobi-setting-row">
               <span>Master Volume</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" id="set-master-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>SFX Volume</span>
+              <span>Sound Effects</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" id="set-sfx-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>Ambient Music Volume</span>
+              <span>Music</span>
               <input type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" id="set-music-vol" />
             </div>
             <div class="tobi-setting-row">
-              <span>Reduced Motion</span>
+              <span>Reduce Motion</span>
               <button class="tobi-btn secondary" id="set-motion">${s.reducedMotion ? 'ON' : 'OFF'}</button>
             </div>
             <div class="tobi-setting-row">
-              <span>Extended Wobble Assist (+40%)</span>
+              <span>Generous Recovery</span>
               <button class="tobi-btn secondary" id="set-wobble">${s.extendedWobble ? 'ON' : 'OFF'}</button>
             </div>
-            <div class="tobi-setting-row">
-              <span>Gamepad Haptics</span>
-              <button class="tobi-btn secondary" id="set-haptics">${s.hapticsEnabled ? 'ON' : 'OFF'}</button>
-            </div>
-            <div class="tobi-setting-row">
-              <span>Gamepad Left-Hand Layout</span>
-              <button class="tobi-btn secondary" id="set-gplayout">${s.gamepadLeftLayout === 'dpad' ? 'D-Pad 4' : 'LB/LT + D-Pad L/R'}</button>
-            </div>
+            ${
+              !touch
+                ? `<div class="tobi-setting-row">
+                    <span>Controller Vibration</span>
+                    <button class="tobi-btn secondary" id="set-haptics">${s.hapticsEnabled ? 'ON' : 'OFF'}</button>
+                  </div>
+                  <div class="tobi-setting-row">
+                    <span>Left-Hand Mapping</span>
+                    <button class="tobi-btn secondary" id="set-gplayout">${s.gamepadLeftLayout === 'dpad' ? 'D-Pad' : 'LB/LT + D-Pad'}</button>
+                  </div>`
+                : ''
+            }
             <div class="tobi-row" style="margin-top:18px;">
-              <button class="tobi-btn" id="btn-back-hub">DONE</button>
+              <button class="tobi-btn primary-glow" id="btn-back-hub">DONE</button>
             </div>
           </div>
         </div>
@@ -373,6 +611,139 @@ export function createScreenController(
         lastRenderedKey = '';
       });
       root.querySelector('#btn-back-hub')?.addEventListener('click', () => closeSettings());
+      return;
+    }
+
+    if (screen === 'howto') {
+      const touch = isTouchDevice();
+      const ctrlText = touch
+        ? 'Tap the <strong>Left Pad (◀ ▼ ▲ ▶)</strong> and <strong>Right Pad (A B X Y)</strong> to match the symbol on the next stone.'
+        : 'Press <strong>A S D F</strong> (Left) and <strong>J K L ;</strong> (Right)—or use a controller (<strong>D-Pad + ABXY</strong>)—to match the next stone.';
+
+      const basicsHtml = `
+        <div class="tobi-setting-row" style="display:block;">
+          <div style="font-size:11px;color:#137a8c;text-transform:uppercase;letter-spacing:0.1em;">Controls</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">${ctrlText}</div>
+        </div>
+        <div class="tobi-setting-row" style="display:block;">
+          <div style="font-size:11px;color:#e06238;text-transform:uppercase;letter-spacing:0.1em;">Keep Your Balance</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">A misstep makes you wobble. Don't mash—pause a beat and hit the right symbol cleanly to recover.</div>
+        </div>
+        <div class="tobi-setting-row" style="display:block;border-bottom:none;">
+          <div style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:0.1em;">Torii Gates</div>
+          <div style="font-weight:500;font-size:13px;color:#374151;margin-top:4px;line-height:1.45;">Cross a Torii gate every 25 stones to ascend from sunlit water into floating sky-stones.</div>
+        </div>
+      `;
+
+      const stonesHtml = `
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#f6f1e6" stroke="#1a1d21" stroke-opacity="0.25" stroke-width="3"/><text x="24" y="29" text-anchor="middle" font-size="16" font-weight="800" fill="#151920">A</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Limestone</strong><div style="font-size:12px;color:#525d68;">Steady footing. Catch your breath and read ahead.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><polygon points="24,4 40,12 44,28 34,42 14,42 4,28 8,12" fill="#c9c2b5" stroke="#3b3732" stroke-width="2.5"/><path d="M12 16 L24 24 L36 18 M24 24 L20 38" stroke="#2c2925" stroke-width="2.2" fill="none"/></svg>
+          </div>
+          <div><strong style="font-size:13px;">Cracked Stone</strong><div style="font-size:12px;color:#525d68;">Sinks beneath your feet. Keep moving.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#f5f0ff" stroke="#7c3aed" stroke-width="3.5"/><circle cx="24" cy="24" r="14" fill="none" stroke="#7c3aed" stroke-opacity="0.45" stroke-width="2"/><text x="24" y="28" text-anchor="middle" font-size="13" font-weight="800" fill="#7c3aed">×2</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Echo Stone (×2)</strong><div style="font-size:12px;color:#525d68;">Tap its symbol twice in rhythm to spring forward.</div></div>
+        </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="24" r="20" fill="#e5edf2" stroke="#64748b" stroke-width="3"/><text x="24" y="30" text-anchor="middle" font-size="18" font-weight="800" fill="#475569">?</text></svg>
+          </div>
+          <div><strong style="font-size:13px;">Mist Stone (?)</strong><div style="font-size:12px;color:#525d68;">Stays veiled until you reach the stone right before it.</div></div>
+        </div>
+      `;
+
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="howto">
+          <div class="tobi-card" style="max-width:500px;text-align:left;">
+            <h2 class="tobi-card-title" style="text-align:center;margin-bottom:8px;">HOW TO PLAY</h2>
+            <div class="tobi-row" style="margin:4px 0 10px;">
+              <button class="tobi-btn ${howToTab === 'basics' ? 'active' : 'secondary'}" id="tab-basics">BASICS</button>
+              <button class="tobi-btn ${howToTab === 'stones' ? 'active' : 'secondary'}" id="tab-stones">THE STONES</button>
+            </div>
+            ${howToTab === 'basics' ? basicsHtml : stonesHtml}
+            <div class="tobi-row" style="margin-top:12px;">
+              <button class="tobi-btn primary-glow" id="btn-close-howto">GOT IT</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#tab-basics')?.addEventListener('click', () => {
+        howToTab = 'basics';
+        lastRenderedKey = '';
+      });
+      root.querySelector('#tab-stones')?.addEventListener('click', () => {
+        howToTab = 'stones';
+        lastRenderedKey = '';
+      });
+      root.querySelector('#btn-close-howto')?.addEventListener('click', () => closeHowTo());
+      return;
+    }
+
+    if (screen === 'leaderboard') {
+      const dateKey = getDailyDateKey();
+      const modeTabs = (['flow', 'stride', 'twister'] as GameMode[])
+        .map(
+          (m) =>
+            `<button class="tobi-btn ${lbMode === m ? 'active' : 'secondary'}" data-lb-mode="${m}">${MODE_LABELS[m].title}</button>`
+        )
+        .join('');
+
+      const rowsHtml = lbLoading
+        ? `<div class="tobi-lb-empty">Loading today’s standings…</div>`
+        : lbOffline
+          ? `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`
+          : lbEntries.length === 0
+            ? `<div class="tobi-lb-empty">No scores posted yet for ${dateKey}. Run Daily River to claim #1!</div>`
+            : lbEntries
+                .map(
+                  (entry, idx) => `
+                <div class="tobi-lb-row ${save.playerName && entry.name === save.playerName ? 'me' : ''}">
+                  <span class="tobi-lb-rank">#${idx + 1}</span>
+                  <span class="tobi-lb-name">${entry.name}</span>
+                  <span class="tobi-lb-meta">${entry.stones} stones · ${entry.score.toLocaleString()}</span>
+                </div>`
+                )
+                .join('');
+
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="leaderboard">
+          <div class="tobi-card" style="max-width:480px;">
+            <div class="tobi-tagline" style="margin-bottom:4px;">DAILY RIVER · ${dateKey}</div>
+            <h2 class="tobi-card-title" style="margin-bottom:8px;">TOP SCORES</h2>
+            <div class="tobi-row" style="margin:6px 0 10px;">${modeTabs}</div>
+            <div class="tobi-lb-box">${rowsHtml}</div>
+            <div class="tobi-row" style="margin-top:12px;">
+              <button class="tobi-btn primary-glow" id="btn-lb-play">PLAY DAILY</button>
+              <button class="tobi-btn secondary" id="btn-lb-back">BACK</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll<HTMLButtonElement>('[data-lb-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          lbMode = btn.dataset.lbMode as GameMode;
+          loadDailyBoard(lbMode, true);
+        });
+      });
+      root.querySelector('#btn-lb-play')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        const playMode = lbMode === 'twister' && !save.twisterUnlocked ? 'flow' : lbMode;
+        callbacks.onStartRun(playMode, 'daily', 1, selectedChaos);
+      });
+      root.querySelector('#btn-lb-back')?.addEventListener('click', () => {
+        setScreen('hub');
+      });
     }
   };
 
@@ -406,12 +777,15 @@ export function createScreenController(
         }
       } else if (ev.type === 'SPLASH' && !save.onboarding.recoveredWobble) {
         if (ev.reason === 'mash') {
-          postSplashTip = 'Panic-mashing sinks you — on a wobble, pause a beat and press the next glyph cleanly.';
+          postSplashTip = 'Don’t rush a wobble — pause a beat and hit the right symbol cleanly.';
         } else if (ev.reason === 'wobble_timeout') {
-          postSplashTip = 'You can save a wobble! Press the next stone’s glyph cleanly before you slip.';
+          postSplashTip = 'You can save a wobble — hit the next symbol cleanly before you slip.';
         }
+      } else if (ev.type === 'MILESTONE_GATE') {
+        calloutText = `TORII GATE ${ev.gateIndex}!`;
+        calloutTimer = 1.1;
       } else if (ev.type === 'VICTORY_LAND') {
-        calloutText = ev.dryshod ? 'DRYSHOD!!' : 'CROSSED!!';
+        calloutText = 'CROSSED!!';
         calloutTimer = 1.2;
       }
     }
@@ -421,7 +795,7 @@ export function createScreenController(
     }
 
     if (screen !== 'playing') {
-      const key = `${screen}|${selectedMode}|${selectedCrossing}|${selectedChaos}|${save.chaosKeysUnlocked}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
+      const key = `${screen}|${howToTab}|${selectedMode}|${selectedCrossing}|${selectedStage}|${selectedChaos}|${save.chaosKeysUnlocked}|${save.twisterUnlocked}|${save.playerName}|${lbMode}|${lbLoading}|${lbOffline}|${lbSubmitting}|${lbSubmittedRank}|${lbEntries.length}|${JSON.stringify(save.settings)}|${state.score}|${disconnectBanner}`;
       if (key !== lastRenderedKey) {
         lastRenderedKey = key;
         renderStaticScreen(save, state);
@@ -431,31 +805,66 @@ export function createScreenController(
 
     // Minimal Gameplay HUD (§21 HUD budget)
     const totalMain = state.graph.stones.filter((s) => !s.isShortcut).length;
-    const pct = state.crossingId === 'endless' ? 100 : Math.min(100, Math.round((state.stonesCrossed / totalMain) * 100));
-    const progressLabel =
-      state.crossingId === 'endless'
-        ? `${state.stonesCrossed} STONES`
-        : `${state.stonesCrossed} / ${totalMain}`;
+    const isEndless = state.crossingId === 'endless' || state.crossingId === 'daily';
+    const pct = isEndless ? 100 : Math.min(100, Math.round((state.stonesCrossed / totalMain) * 100));
+    const progressLabel = isEndless
+      ? `${state.stonesCrossed} STONES · ${state.score}`
+      : `${state.stonesCrossed} / ${totalMain}`;
 
-    // Diegetic retiring onboarding micro-tip (§22) + post-splash composure lesson when player has time to read
+    // Live contextual onboarding micro-tips (§22) — retires automatically once learned
+    const verb = isTouchDevice() ? 'Tap' : 'Press';
+    const curStone =
+      state.currentStoneId !== null
+        ? state.graph.stones.find((s) => s.id === state.currentStoneId) ?? null
+        : null;
+    const nextStone =
+      state.currentStoneId === null
+        ? state.graph.stones[0] ?? null
+        : curStone && curStone.nextIds.length > 0
+          ? state.graph.stones.find((s) => s.id === curStone.nextIds[0]) ?? null
+          : null;
+
     let tip = '';
-    if (state.twisterResumeHoldRequired && state.currentStoneId !== null) {
-      const cur = state.graph.stones.find((s) => s.id === state.currentStoneId);
-      if (cur) tip = `Hold [${getGlyph(cur.slot)}] to resume`;
+    let pulseSlot: LogicalSlot | null = null;
+    if (state.twisterResumeHoldRequired && curStone) {
+      tip = `Hold [${getGlyph(curStone.slot)}] to resume`;
+      pulseSlot = curStone.slot;
     } else if (postSplashTip && (state.playerState === 'Falling' || state.playerState === 'BankIdle')) {
       tip = postSplashTip;
-    } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble) {
-      const cur = state.currentStoneId !== null ? state.graph.stones.find((s) => s.id === state.currentStoneId) : null;
-      const next = cur && cur.nextIds.length > 0 ? state.graph.stones.find((s) => s.id === cur.nextIds[0]) : null;
-      if (next) tip = `Don't mash — press [${getGlyph(next.slot)}] cleanly to recover!`;
-    } else if (state.playerState === 'BankIdle') {
-      const first = state.graph.stones[0];
+    } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble && nextStone) {
+      tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] cleanly to recover`;
+      pulseSlot = nextStone.slot;
+    } else if (state.playerState === 'BankIdle' && nextStone) {
       if (state.mode === 'stride' && !save.onboarding.seenStride) {
-        tip = `Stride: Left hand = Left foot · Right hand = Right foot · Press [${getGlyph(first.slot)}]`;
+        tip = `Left foot, right foot · ${verb} [${getGlyph(nextStone.slot)}]`;
+        pulseSlot = nextStone.slot;
       } else if (state.mode === 'twister' && !save.onboarding.seenTwister) {
-        tip = `Twister: Hold [${getGlyph(first.slot)}] to stay planted, then hold next before lifting`;
-      } else if (!save.onboarding.steppedFirst && first) {
-        tip = `Press [${getGlyph(first.slot)}] to step onto the first stone`;
+        tip = `Hold [${getGlyph(nextStone.slot)}] to stay planted, then hold the next stone`;
+        pulseSlot = nextStone.slot;
+      } else if (!save.onboarding.completedIntro) {
+        tip = `${verb} [${getGlyph(nextStone.slot)}] to leap onto the first stone`;
+        pulseSlot = nextStone.slot;
+      }
+    } else if (
+      (state.playerState === 'Grounded' || state.playerState === 'Airborne') &&
+      nextStone
+    ) {
+      if (!save.onboarding.completedIntro && state.stonesCrossed === 1) {
+        tip = `Nice! ${verb} [${getGlyph(nextStone.slot)}] to keep your rhythm`;
+        pulseSlot = nextStone.slot;
+      } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
+        tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build Flow`;
+        pulseSlot = nextStone.slot;
+      } else if (nextStone.type === 'echo' && state.mode !== 'twister' && state.echoRemaining > 0 && !save.onboarding.seenEcho) {
+        tip = `Echo primed! ${verb} [${getGlyph(nextStone.slot)}] once more to leap!`;
+        pulseSlot = nextStone.slot;
+      } else if (nextStone.type === 'echo' && state.mode !== 'twister' && !save.onboarding.seenEcho) {
+        tip = `Echo Stone (×2) ahead — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] twice to leap onto it`;
+        pulseSlot = nextStone.slot;
+      } else if (nextStone.type === 'sinker' && !save.onboarding.seenSinker) {
+        tip = `Cracked Stone ahead — it sinks if you hesitate, keep moving!`;
+      } else if (nextStone.type === 'mist' && !save.onboarding.seenMist) {
+        tip = `Mist Stone revealed — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to cross`;
       }
     }
 
@@ -538,6 +947,11 @@ export function createScreenController(
     const touchDockEl = root.querySelector<HTMLElement>('#hud-touch-dock');
     if (touchDockEl) {
       touchDockEl.style.display = showTouchDock ? 'flex' : 'none';
+      if (showTouchDock) {
+        touchDockEl.querySelectorAll<HTMLButtonElement>('.tobi-pad').forEach((btn) => {
+          btn.classList.toggle('hint-pulse', pulseSlot !== null && btn.dataset.slot === pulseSlot);
+        });
+      }
     }
 
     const modeEl = root.querySelector<HTMLElement>('#hud-mode');
@@ -547,7 +961,7 @@ export function createScreenController(
     if (progLabelEl) progLabelEl.textContent = progressLabel;
 
     const trackEl = root.querySelector<HTMLElement>('#hud-progress-track');
-    if (trackEl) trackEl.style.display = state.crossingId === 'endless' ? 'none' : 'block';
+    if (trackEl) trackEl.style.display = isEndless ? 'none' : 'block';
 
     const fillEl = root.querySelector<HTMLElement>('#hud-progress-fill');
     if (fillEl) fillEl.style.width = `${pct}%`;
@@ -587,17 +1001,28 @@ export function createScreenController(
   return {
     getScreen: () => screen,
     setScreen,
+    setRunSummary: (summary) => {
+      runSummary = summary;
+      lbSubmittedRank = null;
+      lbSubmitting = false;
+      lbLoadedKey = '';
+      lastRenderedKey = '';
+    },
     openSettingsFrom,
     closeSettings,
-    setSelection: (mode, crossingId, chaosKeys) => {
+    openHowToFrom,
+    closeHowTo,
+    setSelection: (mode, crossingId, stage, chaosKeys) => {
       selectedMode = mode;
       selectedCrossing = crossingId;
+      selectedStage = stage;
       selectedChaos = chaosKeys;
       lastRenderedKey = '';
     },
     getSelection: () => ({
       mode: selectedMode,
       crossingId: selectedCrossing,
+      stage: selectedStage,
       chaosKeys: selectedChaos,
     }),
     cycleMode: (delta: number) => {

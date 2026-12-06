@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type GlyphAccent = 'neutral' | 'left' | 'right' | 'shortcut' | 'active';
+export type GlyphAccent = 'neutral' | 'left' | 'right' | 'shortcut' | 'active' | 'echo' | 'mist';
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -30,7 +30,15 @@ export function getGlyphTexture(label: string, accent: GlyphAccent): THREE.Canva
     // Crisp medallion fill & accent ring
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    if (accent === 'active') {
+    if (accent === 'echo') {
+      ctx.fillStyle = '#f5f0ff';
+      ctx.strokeStyle = '#7c3aed';
+      ctx.lineWidth = 14;
+    } else if (accent === 'mist') {
+      ctx.fillStyle = '#e5edf2';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 12;
+    } else if (accent === 'active') {
       ctx.fillStyle = '#fffdf7';
       ctx.strokeStyle = '#e88b28';
       ctx.lineWidth = 15;
@@ -54,20 +62,26 @@ export function getGlyphTexture(label: string, accent: GlyphAccent): THREE.Canva
     ctx.fill();
     ctx.stroke();
 
-    // Inner subtle hairline ring for tactile engraved look
+    // Second inner ring for Echo (×2) stones or subtle hairline otherwise
     ctx.beginPath();
-    ctx.arc(cx, cy, r - 14, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(26, 32, 40, 0.08)';
-    ctx.lineWidth = 2;
+    ctx.arc(cx, cy, r - 16, 0, Math.PI * 2);
+    ctx.strokeStyle = accent === 'echo' ? 'rgba(124, 58, 237, 0.55)' : 'rgba(26, 32, 40, 0.08)';
+    ctx.lineWidth = accent === 'echo' ? 5 : 2;
     ctx.stroke();
 
     // Bold, razor-sharp ink glyph
-    ctx.fillStyle = '#151920';
+    ctx.fillStyle = accent === 'mist' ? '#475569' : '#151920';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = label.length > 1 ? 82 : 114;
+    const fontSize = label.length > 1 ? 80 : 112;
     ctx.font = `800 ${fontSize}px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.fillText(label, cx, cy + 3);
+    ctx.fillText(label, cx, accent === 'echo' ? cy - 8 : cy + 3);
+
+    if (accent === 'echo') {
+      ctx.fillStyle = '#7c3aed';
+      ctx.font = `800 34px "JetBrains Mono", sans-serif`;
+      ctx.fillText('×2', cx, cy + 56);
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);

@@ -18,6 +18,7 @@ import type {
 
 export interface EngineConfig {
   crossingId: CrossingId;
+  stage?: number;
   mode: GameMode;
   seed: number;
   chaosKeys: boolean;
@@ -33,10 +34,12 @@ export interface GameEngine {
 }
 
 function makeInitialState(cfg: EngineConfig): GameState {
-  const graph = generateCrossingGraph(cfg.crossingId, cfg.seed, cfg.mode, cfg.chaosKeys);
+  const stage = cfg.stage ?? 1;
+  const graph = generateCrossingGraph(cfg.crossingId, cfg.seed, cfg.mode, cfg.chaosKeys, undefined, stage);
   const startY = cfg.crossingId === 'cloud' ? 10 : 0;
   return {
     crossingId: cfg.crossingId,
+    stage: graph.stage,
     mode: cfg.mode,
     seed: cfg.seed,
     chaosKeys: cfg.chaosKeys,
@@ -62,6 +65,8 @@ function makeInitialState(cfg: EngineConfig): GameState {
     wobbleMax: TUNING.WOBBLE_WINDOW_STD,
     wobbleReason: null,
     sinkElapsed: 0,
+    echoRemaining: 0,
+    milestonesCleared: 0,
     leapTimer: 0,
     splashTimer: 0,
     clearTimer: 0,
@@ -108,13 +113,16 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       .filter((s): s is StoneNode => Boolean(s));
   };
 
+  const isEndlessMode = (): boolean => {
+    return state.crossingId === 'endless' || state.crossingId === 'daily';
+  };
+
   const isSkyEnvironment = (): boolean => {
-    return state.crossingId === 'cloud' || (state.crossingId === 'endless' && state.altitudeTier >= 2);
+    return state.crossingId === 'cloud' || (isEndlessMode() && state.altitudeTier >= 2);
   };
 
   const wobbleWindowForCurrent = (): number => {
-    const cur = getStone(state.currentStoneId);
-    const base = cur?.type === 'mossy' ? TUNING.WOBBLE_WINDOW_MOSSY : TUNING.WOBBLE_WINDOW_STD;
+    const base = TUNING.WOBBLE_WINDOW_STD;
     return extendedWobble ? base * TUNING.WOBBLE_ASSIST_MULTIPLIER : base;
   };
 
@@ -209,6 +217,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.playerY = stone.y;
     state.playerZ = stone.z;
     state.sinkElapsed = 0;
+    state.echoRemaining = 0;
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
 
     const basePts = stone.isShortcut
@@ -219,13 +228,29 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.score += basePts * state.flowMultiplier;
     if (stone.isShortcut) state.shortcutCount += 1;
 
-    if (state.crossingId === 'endless') {
-      const tier = stone.index >= 60 ? 3 : stone.index >= 40 ? 2 : stone.index >= 20 ? 1 : 0;
+    if (isEndlessMode()) {
+      const tier = stone.index >= 75 ? 3 : stone.index >= 50 ? 2 : stone.index >= 25 ? 1 : 0;
       state.altitudeTier = tier;
       const mainCount = state.graph.stones.filter((s) => !s.isShortcut).length;
       if (mainCount - stone.index < 14) {
         state.graph = extendEndlessGraph(state.graph, 24);
         rebuildMap();
+      }
+      // Every 25th stone triggers a Torii Milestone Gate celebration!
+      if ((stone.index + 1) % 25 === 0) {
+        const gateIndex = Math.floor((stone.index + 1) / 25);
+        if (gateIndex > state.milestonesCleared) {
+          state.milestonesCleared = gateIndex;
+          state.score += 500;
+          events.push({
+            type: 'MILESTONE_GATE',
+            gateIndex,
+            stoneIndex: stone.index,
+            x: stone.x,
+            y: stone.y,
+            z: stone.z,
+          });
+        }
       }
     }
 
@@ -238,7 +263,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     });
 
     // Check Crossing Clear for discrete crossings → launch heroic leap onto far-bank Torii platform
-    if (state.crossingId !== 'endless' && stone.nextIds.length === 0) {
+    if (!isEndlessMode() && stone.nextIds.length === 0) {
       state.playerState = 'Cleared';
       state.clearTimer = 0;
       state.arcStartX = stone.x;
@@ -259,6 +284,23 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     return true;
   };
 
+  // Pre-leap Echo (×2) handler: first tap primes the upcoming Echo stone, second tap launches onto it
+  const attemptStepTo = (target: StoneNode, isRecovery: boolean, events: SimEvent[]): void => {
+    if (target.type === 'echo' && state.mode !== 'twister' && state.echoRemaining === 0) {
+      state.echoRemaining = 1;
+      state.timeSinceLastStep = 0;
+      state.score += 75 * state.flowMultiplier;
+      if (isRecovery) {
+        state.playerState = 'Grounded';
+        state.wobbleReason = null;
+      }
+      events.push({ type: 'ECHO_BOUNCE', stoneId: target.id });
+      return;
+    }
+    state.echoRemaining = 0;
+    launchJump(target, isRecovery, events);
+  };
+
   const stepFlowOrStride = (input: InputFrame, events: SimEvent[]): void => {
     const pressed = input.justPressed;
 
@@ -266,7 +308,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       if (pressed.length === 0) return;
       const nexts = getNextStones();
       if (pressed.length === 1 && nexts.length > 0 && pressed[0] === nexts[0].slot) {
-        launchJump(nexts[0], false, events);
+        attemptStepTo(nexts[0], false, events);
       }
       return;
     }
@@ -296,7 +338,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
           const nexts = getNextStones();
           const match = nexts.find((s) => s.slot === state.bufferedSlot);
           if (match) {
-            launchJump(match, false, events);
+            attemptStepTo(match, false, events);
           }
           state.bufferedSlot = null;
           state.bufferedFrames = 0;
@@ -320,6 +362,13 @@ export function createGameEngine(config: EngineConfig): GameEngine {
           triggerSplash('sink_timeout', events);
           return;
         }
+      } else if (isEndlessMode() && state.altitudeTier >= 3 && cur) {
+        // Twilight Summit (75+): even stable stones slowly sink after 2.2s to prevent camping
+        state.sinkElapsed += TUNING.DT;
+        if (state.sinkElapsed >= 2.2) {
+          triggerSplash('sink_timeout', events);
+          return;
+        }
       }
 
       if (pressed.length === 0) return;
@@ -331,7 +380,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       const nexts = getNextStones();
       const match = nexts.find((s) => s.slot === pressed[0]);
       if (match) {
-        launchJump(match, false, events);
+        attemptStepTo(match, false, events);
       } else {
         triggerWobble('wrong_key', events, pressed[0]);
       }
@@ -360,7 +409,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
           state.savedCount += 1;
           state.score += TUNING.SCORE_COMPOSED;
           events.push({ type: 'COMPOSED_SAVE', stoneId: cur?.id ?? 0 });
-          launchJump(match, true, events);
+          attemptStepTo(match, true, events);
           return;
         }
         triggerSplash('mash', events);
@@ -616,6 +665,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     const seedToUse = newSeed ?? state.seed;
     state = makeInitialState({
       crossingId: state.crossingId,
+      stage: state.stage,
       mode: state.mode,
       seed: seedToUse,
       chaosKeys: state.chaosKeys,

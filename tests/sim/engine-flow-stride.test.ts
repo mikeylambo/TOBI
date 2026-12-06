@@ -39,6 +39,11 @@ describe('GameEngine — Flow & Stride modes', () => {
       safety++;
       const state = engine.getState();
       if (state.playerState === 'BankIdle' || state.playerState === 'Grounded') {
+        if (state.echoRemaining > 0 && state.currentStoneId !== null) {
+          const cur = state.graph.stones.find((n) => n.id === state.currentStoneId)!;
+          engine.step(emptyInput({ justPressed: [cur.slot], held: [cur.slot] }));
+          continue;
+        }
         const nexts = getNextStones(engine);
         if (nexts.length > 0) {
           engine.step(emptyInput({ justPressed: [nexts[0].slot], held: [nexts[0].slot] }));
@@ -124,8 +129,13 @@ describe('GameEngine — Flow & Stride modes', () => {
         }
       }
       if (s.playerState === 'BankIdle' || s.playerState === 'Grounded') {
-        const nexts = getNextStones(engine);
-        engine.step(emptyInput({ justPressed: [nexts[0].slot] }));
+        if (s.echoRemaining > 0 && s.currentStoneId !== null) {
+          const cur = s.graph.stones.find((n) => n.id === s.currentStoneId)!;
+          engine.step(emptyInput({ justPressed: [cur.slot] }));
+        } else {
+          const nexts = getNextStones(engine);
+          engine.step(emptyInput({ justPressed: [nexts[0].slot] }));
+        }
       } else {
         engine.step(emptyInput());
       }

@@ -21,7 +21,7 @@ import type {
 } from '../sim/types';
 
 export interface SceneRenderer {
-  syncCrossing(graph: CrossingGraph, crossingId: CrossingId): void;
+  syncCrossing(graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex?: number): void;
   render(
     state: Readonly<GameState>,
     events: SimEvent[],
@@ -40,6 +40,8 @@ interface StoneVisual {
   foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   baseY: number;
   dipOffset: number;
+  revealPop: number;
+  wasMistVeiled: boolean;
   lastGlyphKey: string;
 }
 
@@ -149,9 +151,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   let dayEnvTex: THREE.Texture | null = null;
   let cloudSkyTex: THREE.Texture | null = null;
   let cloudEnvTex: THREE.Texture | null = null;
+  let skyboxIsCloud = false;
 
-  const refreshSkyEnvironment = (): void => {
-    const useCloud = currentCrossingId === 'cloud';
+  const refreshSkyEnvironment = (forceCloud?: boolean): void => {
+    const useCloud = forceCloud ?? currentCrossingId === 'cloud';
+    skyboxIsCloud = useCloud;
     const sky = useCloud ? cloudSkyTex : daySkyTex;
     const env = useCloud ? cloudEnvTex : dayEnvTex;
     if (sky && env) {
@@ -319,6 +323,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   scene.add(vfxGroup);
 
   const runner = createRunnerMesh();
+  runner.loadCustomGlb('/models/tobi-runner.glb');
   scene.add(runner.root);
 
   // Procedural Limestone PBR materials
@@ -338,13 +343,27 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     bumpScale: 0.08,
     roughness: 0.85,
   });
-  const mossyMat = new THREE.MeshStandardMaterial({
-    color: 0xe3e7da,
+  const echoMat = new THREE.MeshStandardMaterial({
+    color: 0xeee8f7,
     map: stoneTex.map,
     bumpMap: stoneTex.bumpMap,
-    bumpScale: 0.05,
-    roughness: 0.52,
+    bumpScale: 0.04,
+    roughness: 0.5,
   });
+  const mistMat = new THREE.MeshStandardMaterial({
+    color: 0xd8e4eb,
+    map: stoneTex.map,
+    roughness: 0.72,
+  });
+  const echoRingMat = new THREE.MeshBasicMaterial({ color: 0x8b5cf6, side: THREE.DoubleSide });
+  const mistPuffMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f7fa,
+    transparent: true,
+    opacity: 0.75,
+    roughness: 0.9,
+    flatShading: true,
+  });
+  const pbFlagMat = new THREE.MeshBasicMaterial({ color: 0xffc83d, side: THREE.DoubleSide });
   const wetCollarMat = new THREE.MeshStandardMaterial({
     color: 0x35484f,
     roughness: 0.3,
@@ -374,23 +393,59 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     roughness: 0.95,
     flatShading: true,
   });
+  const cliffRockMat = new THREE.MeshStandardMaterial({
+    color: 0x5b676e,
+    roughness: 0.92,
+    flatShading: true,
+  });
+  const boulderMat = new THREE.MeshStandardMaterial({
+    color: 0x6f7c80,
+    roughness: 0.88,
+    flatShading: true,
+  });
+  const woodDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x6e4b34,
+    roughness: 0.85,
+  });
+  const waterfallMat = new THREE.MeshBasicMaterial({
+    color: 0xdff8ff,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const paperLanternMat = new THREE.MeshBasicMaterial({ color: 0xffd275 });
   const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffdd88 });
 
   const stoneVisuals = new Map<number, StoneVisual>();
   const rings: ExpandingRing[] = [];
   const particles: SplashParticle[] = [];
 
-  let currentCrossingId: CrossingId = 'ford';
+  let currentCrossingId: CrossingId = 'endless';
+  let currentPbStoneIndex = 0;
   let syncedStoneCount = 0;
   let elapsedRenderTime = 0;
+  let lanternTrailTimer = 0;
   let shakeIntensity = 0;
   let camX = 0;
   let camY = 9.5;
   let camZ = -7.5;
 
-  const clearGroup = (g: THREE.Group): void => {
+  const sharedParticleGeo = new THREE.DodecahedronGeometry(0.13, 0);
+  const sharedSkyParticleGeo = new THREE.DodecahedronGeometry(0.22, 0);
+
+  const clearGroup = (g: THREE.Group, disposeChildren = false): void => {
     while (g.children.length > 0) {
-      g.remove(g.children[0]);
+      const child = g.children[0];
+      g.remove(child);
+      if (disposeChildren) {
+        child.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh && mesh.geometry) {
+            mesh.geometry.dispose();
+          }
+        });
+      }
     }
   };
 
@@ -452,6 +507,224 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     parent.add(gate);
   };
 
+  const addShrineLantern = (parent: THREE.Group, x: number, y: number, z: number, scale = 1): void => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.scale.setScalar(scale);
+
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.22, 6), concreteMat);
+    plinth.position.y = 0.11;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.95, 6), concreteMat);
+    post.position.y = 0.68;
+    post.castShadow = true;
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), lanternGlowMat);
+    lamp.position.y = 1.28;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.28, 4), toriiCapMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 1.56;
+    g.add(plinth, post, lamp, roof);
+    parent.add(g);
+  };
+
+  const addRiversidePavilion = (parent: THREE.Group, side: number, z: number): void => {
+    const pav = new THREE.Group();
+    pav.position.set(side * 7.6, 0.65, z);
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.22, 3.6), woodDeckMat);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    pav.add(deck);
+
+    // Vermilion corner posts
+    for (const px of [-1.1, 1.1]) {
+      for (const pz of [-1.45, 1.45]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.2, 6), toriiMat);
+        col.position.set(px, 1.15, pz);
+        col.castShadow = true;
+        pav.add(col);
+      }
+    }
+
+    // Gabled dark slate roof
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.75, 1.15, 4), toriiCapMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(1.0, 1.0, 1.25);
+    roof.position.y = 2.65;
+    roof.castShadow = true;
+    pav.add(roof);
+
+    // Warm glowing lantern hanging under the eaves on the river-facing side
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), lanternGlowMat);
+    glow.position.set(-side * 1.15, 1.82, 0);
+    pav.add(glow);
+
+    parent.add(pav);
+  };
+
+  const waterfallMeshes: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
+
+  const addCliffWaterfall = (parent: THREE.Group, side: number, z: number, phase: number): void => {
+    const wfGroup = new THREE.Group();
+    wfGroup.position.set(side * 8.6, 0, z);
+
+    // Stepped cliff outcrop behind the waterfall
+    const cliff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2, 0), cliffRockMat);
+    cliff.scale.set(1.1, 1.85, 1.3);
+    cliff.position.set(side * 1.8, 3.0, 0);
+    cliff.castShadow = true;
+    wfGroup.add(cliff);
+
+    // Foaming vertical water ribbon
+    const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 5.4), waterfallMat);
+    ribbon.position.set(-side * 0.65, 2.45, 0);
+    ribbon.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+    wfGroup.add(ribbon);
+    waterfallMeshes.push({ mesh: ribbon, phase, baseY: 2.45 });
+
+    // Mist puffs at splash pool
+    for (let m = 0; m < 3; m++) {
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55 + m * 0.14, 0), mistPuffMat);
+      puff.scale.set(1.4, 0.55, 1.4);
+      puff.position.set(-side * (1.2 + m * 0.35), -0.05 + m * 0.12, (m - 1) * 0.65);
+      wfGroup.add(puff);
+    }
+
+    parent.add(wfGroup);
+  };
+
+  // Infinite-recycling riverside gorge corridor (6 × 28m segments = 168m)
+  const RIVER_SEG_LEN = 28;
+  const RIVER_SEG_COUNT = 6;
+  const corridorGroup = new THREE.Group();
+  const riverSegments: THREE.Group[] = [];
+  for (let s = 0; s < RIVER_SEG_COUNT; s++) {
+    const seg = new THREE.Group();
+    seg.position.z = (s - 1) * RIVER_SEG_LEN;
+
+    for (const side of [-1, 1]) {
+      // Grass embankment & sculpted limestone river curb
+      const slope = new THREE.Mesh(new THREE.BoxGeometry(9.5, 2.6, RIVER_SEG_LEN + 0.4), grassMat);
+      slope.position.set(side * 10.0, 0.45, RIVER_SEG_LEN * 0.5);
+      slope.rotation.z = side * 0.22;
+      slope.receiveShadow = true;
+      seg.add(slope);
+
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.58, RIVER_SEG_LEN + 0.4), concreteMat);
+      curb.position.set(side * 5.25, -0.14, RIVER_SEG_LEN * 0.5);
+      curb.receiveShadow = true;
+      seg.add(curb);
+
+      // Terraced cliff rocks & riverside boulders
+      for (let b = 0; b < 3; b++) {
+        const bz = 4 + b * 9.2 + (side > 0 ? 2.5 : 0);
+        const boulder = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.65 + ((s + b) % 3) * 0.25, 0),
+          boulderMat
+        );
+        boulder.scale.set(1.25, 0.72, 1.15);
+        boulder.position.set(side * (5.65 + (b % 2) * 0.45), 0.12, bz);
+        boulder.rotation.y = (s + b) * 1.1;
+        boulder.castShadow = true;
+        seg.add(boulder);
+
+        const cliff = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(2.4 + ((s + b) % 2) * 0.85, 0),
+          cliffRockMat
+        );
+        cliff.scale.set(1.3, 1.5 + (b % 2) * 0.55, 1.45);
+        cliff.position.set(side * (12.8 + (b % 2) * 1.6), 2.8, bz);
+        seg.add(cliff);
+      }
+
+      // Stylized sakura & pine trees along the upper terrace
+      for (let t = 0; t < 4; t++) {
+        const tz = 3.2 + t * 6.8 + (side > 0 ? 1.8 : 0);
+        addTree(seg, side * (6.9 + (t % 2) * 1.1), 0.6, tz, (s + t + (side > 0 ? 1 : 0)) % 3 === 0);
+      }
+
+      // Warm glowing stone shrine lanterns (Tōrō) flanking the riverbanks
+      addShrineLantern(seg, side * 5.35, 0.16, side > 0 ? 8.5 : 21.5, 0.92);
+    }
+
+    // Alternate cliffside waterfall on one bank and wooden shrine pavilion on the other
+    const wfSide = s % 2 === 0 ? 1 : -1;
+    addCliffWaterfall(seg, wfSide, 14.0, s * 1.7);
+    if (s % 2 === 1) {
+      addRiversidePavilion(seg, -wfSide, 14.5);
+    }
+
+    corridorGroup.add(seg);
+    riverSegments.push(seg);
+  }
+  scene.add(corridorGroup);
+
+  // Gently drifting glowing river paper lanterns (Tōrō Nagashi) along the outer water margins
+  interface FloatingLantern {
+    group: THREE.Group;
+    side: number;
+    xOffset: number;
+    zOffset: number;
+    phase: number;
+  }
+  const floatingLanternGroup = new THREE.Group();
+  const floatingLanterns: FloatingLantern[] = [];
+  for (let i = 0; i < 12; i++) {
+    const lg = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.06, 0.38), woodDeckMat);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.24), paperLanternMat);
+    body.position.y = 0.17;
+    lg.add(base, body);
+    floatingLanternGroup.add(lg);
+    floatingLanterns.push({
+      group: lg,
+      side: i % 2 === 0 ? 1 : -1,
+      xOffset: 3.85 + (i % 3) * 0.28,
+      zOffset: i * 5.2 - 4,
+      phase: i * 1.3,
+    });
+  }
+  scene.add(floatingLanternGroup);
+
+  // Floating Sky Islands with mini sakura trees & shrine lanterns for Cloud Gorge
+  const skyIslandsGroup = new THREE.Group();
+  const skyIslands: Array<{ group: THREE.Group; baseX: number; baseY: number; zOffset: number; phase: number }> = [];
+  for (let i = 0; i < 8; i++) {
+    const isl = new THREE.Group();
+    const side = i % 2 === 0 ? 1 : -1;
+    const rock = new THREE.Mesh(new THREE.ConeGeometry(2.1 + (i % 3) * 0.55, 3.6, 6), cliffRockMat);
+    rock.rotation.x = Math.PI;
+    rock.position.y = -1.75;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.2 + (i % 3) * 0.55, 1.9 + (i % 3) * 0.45, 0.42, 7), grassMat);
+    cap.position.y = 0.1;
+    isl.add(rock, cap);
+    addTree(isl, side * 0.4, 0.25, 0.2, i % 2 === 0);
+    if (i % 2 === 1) {
+      addShrineLantern(isl, -side * 0.85, 0.28, -0.35, 0.78);
+    }
+    skyIslandsGroup.add(isl);
+    skyIslands.push({
+      group: isl,
+      baseX: side * (7.2 + (i % 3) * 2.1),
+      baseY: -1.6 + (i % 4) * 1.25,
+      zOffset: i * 11.5 - 6,
+      phase: i * 0.9,
+    });
+  }
+  skyIslandsGroup.visible = false;
+  scene.add(skyIslandsGroup);
+
+  // Parallax distant mountain range (follows playerZ so horizon never disappears in Endless!)
+  const mountainRangeGroup = new THREE.Group();
+  for (let m = -3; m <= 3; m++) {
+    const peak = new THREE.Mesh(
+      new THREE.ConeGeometry(10 + Math.abs(m) * 2.4, 15 + (3 - Math.abs(m)) * 4.2, 6),
+      mountainMat
+    );
+    peak.position.set(m * 13.5, 4.4, 0);
+    mountainRangeGroup.add(peak);
+  }
+  scene.add(mountainRangeGroup);
+
   const buildBanks = (graph: CrossingGraph, crossingId: CrossingId): void => {
     clearGroup(banksGroup);
     const startY = crossingId === 'cloud' ? 10 : 0;
@@ -467,45 +740,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     startLip.receiveShadow = true;
     banksGroup.add(startLip);
 
-    // Decorative riverside embankments, stylized trees, and distant mountain silhouettes
-    if (crossingId !== 'cloud') {
-      const bankLen = crossingId === 'endless' ? 160 : graph.finishZ + 14;
-      for (const side of [-1, 1]) {
-        const slope = new THREE.Mesh(new THREE.BoxGeometry(9, 2.6, bankLen), grassMat);
-        slope.position.set(side * 9.8, startY + 0.45, bankLen * 0.45 - 4);
-        slope.rotation.z = side * 0.22;
-        slope.receiveShadow = true;
-        banksGroup.add(slope);
+    // Warm welcoming shrine lanterns flanking the starting bank
+    addShrineLantern(banksGroup, -3.9, startY, -0.4, 0.95);
+    addShrineLantern(banksGroup, 3.9, startY, -0.4, 0.95);
 
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, bankLen), concreteMat);
-        curb.position.set(side * 5.2, startY - 0.14, bankLen * 0.45 - 4);
-        curb.receiveShadow = true;
-        banksGroup.add(curb);
-
-        for (let z = 3; z < Math.min(bankLen - 6, 72); z += 7.5) {
-          addTree(
-            banksGroup,
-            side * (6.7 + (z % 2) * 0.9),
-            startY + 0.55,
-            z,
-            (z + side) % 3 === 0
-          );
-        }
-      }
-
-      // Distant scenic mountain silhouettes on the far horizon
-      for (let m = -2; m <= 2; m++) {
-        const peak = new THREE.Mesh(
-          new THREE.ConeGeometry(9 + Math.abs(m) * 2.2, 13 + (2 - Math.abs(m)) * 4.5, 6),
-          mountainMat
-        );
-        peak.position.set(m * 13, startY + 4.2, (crossingId === 'endless' ? 88 : graph.finishZ + 24));
-        banksGroup.add(peak);
-      }
-    }
-
-    // Finish bank + iconic stairs + Torii gate & warm lanterns
-    if (crossingId !== 'endless') {
+    // Finish bank + iconic stairs + Torii gate & warm lanterns (for discrete crossing URLs)
+    if (crossingId !== 'endless' && crossingId !== 'daily') {
       const fz = graph.finishZ;
       const fy = graph.finishY;
       const farBank = new THREE.Mesh(new THREE.BoxGeometry(13, 1.5, 9), grassMat);
@@ -525,17 +765,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       addToriiGate(banksGroup, 0, fy + 1.32, fz + 4.1);
 
       // Warm stone shrine lanterns flanking the stairs
-      for (const lx of [-1.85, 1.85]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.3, 6), concreteMat);
-        post.position.set(lx, fy + 0.65, fz + 0.5);
-        post.castShadow = true;
-        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), lanternGlowMat);
-        lamp.position.set(lx, fy + 1.42, fz + 0.5);
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.28, 4), toriiCapMat);
-        roof.rotation.y = Math.PI / 4;
-        roof.position.set(lx, fy + 1.72, fz + 0.5);
-        banksGroup.add(post, lamp, roof);
-      }
+      addShrineLantern(banksGroup, -1.85, fy, fz + 0.5, 1.0);
+      addShrineLantern(banksGroup, 1.85, fy, fz + 0.5, 1.0);
     }
   };
 
@@ -546,7 +777,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     const segments = node.type === 'sinker' ? 7 : 12;
     const height = node.isShortcut ? 0.36 : 0.44;
     const mat =
-      node.type === 'sinker' ? sinkerMat : node.type === 'mossy' ? mossyMat : stableMat;
+      node.type === 'sinker'
+        ? sinkerMat
+        : node.type === 'echo'
+          ? echoMat
+          : node.type === 'mist'
+            ? mistMat
+            : stableMat;
 
     // Beveled top cap + sculpted stone body
     const topCap = new THREE.Mesh(
@@ -600,18 +837,44 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       crack2.position.set(0.08, 0.012, -0.05);
       crack2.rotation.y = -0.85;
       group.add(crack1, crack2);
-    } else if (node.type === 'mossy') {
-      for (let m = 0; m < 7; m++) {
-        const ang = (m / 7) * Math.PI * 2 + 0.3;
-        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), mossTuftMat);
-        tuft.scale.set(1.25, 0.55, 1.25);
-        tuft.position.set(
-          Math.cos(ang) * (node.radius * 0.88),
-          0.02,
-          Math.sin(ang) * (node.radius * 0.88)
+    } else if (node.type === 'echo') {
+      const outer = new THREE.Mesh(
+        new THREE.RingGeometry(node.radius * 1.04, node.radius * 1.18, 24),
+        echoRingMat
+      );
+      outer.rotation.x = -Math.PI / 2;
+      outer.position.y = 0.02;
+      group.add(outer);
+    } else if (node.type === 'mist') {
+      for (let m = 0; m < 5; m++) {
+        const ang = (m / 5) * Math.PI * 2;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), mistPuffMat);
+        puff.scale.set(1.4, 0.5, 1.4);
+        puff.position.set(
+          Math.cos(ang) * (node.radius * 0.85),
+          0.08,
+          Math.sin(ang) * (node.radius * 0.85)
         );
-        group.add(tuft);
+        group.add(puff);
       }
+    }
+
+    // Torii Milestone Gate straddling every 25th stone in Endless Ascent / Daily River!
+    if ((currentCrossingId === 'endless' || currentCrossingId === 'daily') && (node.index + 1) % 25 === 0) {
+      addToriiGate(group, 0, 0.02, 0.25);
+    }
+
+    // Glowing 3D Personal Best Flag planted beside the PB stone!
+    if (
+      (currentCrossingId === 'endless' || currentCrossingId === 'daily') &&
+      currentPbStoneIndex > 0 &&
+      node.index === currentPbStoneIndex - 1
+    ) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.85, 6), concreteMat);
+      pole.position.set(node.radius + 0.32, 0.85, 0);
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 0.34), pbFlagMat);
+      banner.position.set(node.radius + 0.65, 1.52, 0);
+      group.add(pole, banner);
     }
 
     if (node.isShortcut) {
@@ -659,6 +922,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       foamRing,
       baseY: node.y,
       dipOffset: 0,
+      revealPop: 0,
+      wasMistVeiled: node.type === 'mist',
       lastGlyphKey: '',
     };
   };
@@ -687,13 +952,24 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     petalMat.color.setHex(pal.petalColor);
     waterMesh.visible = crossingId !== 'cloud';
     reedInst.visible = crossingId !== 'cloud';
+    corridorGroup.visible = crossingId !== 'cloud';
+    corridorGroup.position.y = 0;
+    floatingLanternGroup.visible = crossingId !== 'cloud';
     cloudGroup.visible = crossingId === 'cloud';
-    refreshSkyEnvironment();
+    skyIslandsGroup.visible = crossingId === 'cloud';
+    mountainRangeGroup.visible = crossingId !== 'cloud';
+    mountainMat.color.setHex(crossingId === 'spillway' ? 0x8a6d6e : 0x5f8596);
+    refreshSkyEnvironment(crossingId === 'cloud');
   };
 
-  const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId): void => {
+  const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex = 0): void => {
     currentCrossingId = crossingId;
-    clearGroup(stonesGroup);
+    currentPbStoneIndex = pbStoneIndex;
+    for (const sv of stoneVisuals.values()) {
+      sv.glyphMesh.material.dispose();
+      sv.foamRing?.material.dispose();
+    }
+    clearGroup(stonesGroup, true);
     stoneVisuals.clear();
     syncedStoneCount = graph.stones.length;
 
@@ -721,7 +997,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     spawnRing(x, y, z, color, isSky ? 3.2 : 2.6, 0.65);
     const count = isSky ? 12 : 16;
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
-    const geo = new THREE.DodecahedronGeometry(isSky ? 0.22 : 0.12, 0);
+    const geo = isSky ? sharedSkyParticleGeo : sharedParticleGeo;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const spd = 1.4 + Math.random() * 2.2;
@@ -745,12 +1021,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     spawnRing(x, y + 0.16, z, 0x27c4d4, 2.2, 0.55);
 
     const colors = [0xffd166, 0xff9eb5, 0xfff8ef, 0x27c4d4, 0xff7b54];
-    const geo = new THREE.DodecahedronGeometry(0.13, 0);
     for (let i = 0; i < 42; i++) {
       const ang = (i / 42) * Math.PI * 2 + Math.random() * 0.4;
       const spd = 1.6 + Math.random() * 4.2;
       const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length] });
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Mesh(sharedParticleGeo, mat);
       m.position.set(x, y + 0.25, z);
       vfxGroup.add(m);
       particles.push({
@@ -785,10 +1060,23 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       syncedStoneCount = state.graph.stones.length;
     }
 
-    // Endless altitude sky/cloud blending
-    if (currentCrossingId === 'endless') {
+    // Endless / Daily altitude sky/cloud blending + hide river gorge cleanly once high in Cloud Gorge
+    if (currentCrossingId === 'endless' || currentCrossingId === 'daily') {
       const skyBlend = Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
       cloudGroup.visible = skyBlend > 0.25;
+      skyIslandsGroup.visible = skyBlend > 0.22;
+      waterMesh.visible = skyBlend < 0.85;
+      reedInst.visible = skyBlend < 0.55;
+      corridorGroup.visible = skyBlend < 0.85;
+      corridorGroup.position.y = -skyBlend * 11;
+      floatingLanternGroup.visible = skyBlend < 0.65;
+      mountainRangeGroup.visible = skyBlend < 0.85;
+
+      const wantCloudSky = skyBlend > 0.58;
+      if (wantCloudSky !== skyboxIsCloud) {
+        refreshSkyEnvironment(wantCloudSky);
+      }
+
       const zA = new THREE.Color(BIOME_PALETTES.ford.zenith);
       const zB = new THREE.Color(BIOME_PALETTES.cloud.zenith);
       const hA = new THREE.Color(BIOME_PALETTES.ford.horizon);
@@ -796,6 +1084,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       skyMat.uniforms.uZenithColor.value.copy(zA.lerp(zB, skyBlend));
       skyMat.uniforms.uHorizonColor.value.copy(hA.lerp(hB, skyBlend));
       if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyMat.uniforms.uHorizonColor.value);
+      const mA = new THREE.Color(0x5f8596);
+      const mB = new THREE.Color(0x7c5e82);
+      mountainMat.color.copy(mA.lerp(mB, skyBlend));
     }
 
     // Process sim events for VFX & shake
@@ -806,6 +1097,16 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           sv.dipOffset = -0.14;
           spawnRing(sv.node.x, sv.node.y, sv.node.z, ev.isShortcut ? 0xffdd88 : 0xeafbff, 1.9, 0.45);
         }
+      } else if (ev.type === 'ECHO_BOUNCE') {
+        runner.triggerEchoHop();
+        const sv = stoneVisuals.get(ev.stoneId);
+        if (sv) {
+          sv.dipOffset = -0.16;
+          spawnRing(sv.node.x, sv.node.y, sv.node.z, 0x8b5cf6, 2.3, 0.45);
+        }
+      } else if (ev.type === 'MILESTONE_GATE') {
+        if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
+        spawnVictoryCelebration(ev.x, ev.y + 0.4, ev.z, true);
       } else if (ev.type === 'WOBBLE_START') {
         if (!reducedMotion) shakeIntensity = Math.max(shakeIntensity, 0.14);
         const sv = stoneVisuals.get(ev.stoneId);
@@ -862,9 +1163,36 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
         sv.foamRing.material.opacity = 0.36 + Math.sin(elapsedRenderTime * 2.6 + sv.node.id) * 0.12;
       }
 
-      const label = getGlyph(sv.node.slot);
+      const isCurrentStone = sv.node.id === state.currentStoneId;
+      const isNextStone = activeNextIds.has(sv.node.id);
+      const isMistVeiled = sv.node.type === 'mist' && !isNextStone && !isCurrentStone && sv.node.index > (state.stonesCrossed - 1);
+
+      // Mist reveal pop: crisp dispersing mist ring + glyph scale-pop the instant ? reveals!
+      if (sv.wasMistVeiled && !isMistVeiled) {
+        sv.wasMistVeiled = false;
+        sv.revealPop = 1.0;
+        spawnRing(sv.node.x, sv.node.y + 0.06, sv.node.z, 0xe2f1f8, 2.2, 0.42);
+      }
+      if (sv.revealPop > 0) {
+        sv.revealPop = Math.max(0, sv.revealPop - dt * 4.5);
+        const popScale = 1 + Math.sin(sv.revealPop * Math.PI) * 0.28;
+        sv.glyphMesh.scale.set(popScale, popScale, 1);
+      } else {
+        sv.glyphMesh.scale.set(1, 1, 1);
+      }
+
+      const label = isMistVeiled ? '?' : getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
-      if (activeNextIds.has(sv.node.id)) {
+      if (isMistVeiled) {
+        accent = 'mist';
+      } else if (
+        sv.node.type === 'echo' &&
+        state.mode !== 'twister' &&
+        sv.node.index >= state.stonesCrossed &&
+        !(isNextStone && state.echoRemaining > 0)
+      ) {
+        accent = 'echo';
+      } else if (isNextStone) {
         accent = sv.node.isShortcut ? 'shortcut' : state.mode === 'stride' ? sv.node.side : 'active';
       } else if (sv.node.isShortcut) {
         accent = 'shortcut';
@@ -880,15 +1208,56 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Keep water plane & sky dome centered around player
+    // Keep water plane, infinite riverside corridor, waterfalls, river lanterns, sky islands & mountains synced to playerZ
     if (waterMesh.visible) {
       waterMesh.position.z = state.playerZ + 40;
+    }
+
+    if (corridorGroup.visible) {
+      const baseSeg = Math.floor(state.playerZ / RIVER_SEG_LEN) - 1;
+      for (let s = 0; s < RIVER_SEG_COUNT; s++) {
+        const segIndex = baseSeg + s;
+        const slot = ((segIndex % RIVER_SEG_COUNT) + RIVER_SEG_COUNT) % RIVER_SEG_COUNT;
+        riverSegments[slot].position.z = segIndex * RIVER_SEG_LEN;
+      }
+      for (const wf of waterfallMeshes) {
+        wf.mesh.position.y = wf.baseY + Math.sin(elapsedRenderTime * 5.2 + wf.phase) * 0.14;
+      }
+    }
+
+    if (floatingLanternGroup.visible) {
+      const wrapSpan = 64;
+      for (const fl of floatingLanterns) {
+        const relZ = ((fl.zOffset - elapsedRenderTime * 0.55 - state.playerZ + 10) % wrapSpan + wrapSpan) % wrapSpan - 10;
+        fl.group.position.set(
+          fl.side * fl.xOffset + Math.sin(elapsedRenderTime * 1.1 + fl.phase) * 0.14,
+          -0.28 + Math.sin(elapsedRenderTime * 2.4 + fl.phase) * 0.035,
+          state.playerZ + relZ
+        );
+        fl.group.rotation.y = Math.sin(elapsedRenderTime * 0.6 + fl.phase) * 0.25;
+      }
+    }
+
+    if (mountainRangeGroup.visible) {
+      mountainRangeGroup.position.set(0, 0, state.playerZ + 66);
     }
 
     if (cloudGroup.visible) {
       cloudGroup.position.z = Math.floor(state.playerZ / 16) * 16;
       for (let i = 0; i < cloudGroup.children.length; i++) {
         cloudGroup.children[i].position.x += Math.sin(elapsedRenderTime * 0.4 + i) * dt * 0.12;
+      }
+    }
+
+    if (skyIslandsGroup.visible) {
+      const islSpan = 92;
+      for (const isl of skyIslands) {
+        const relZ = ((isl.zOffset - state.playerZ + 14) % islSpan + islSpan) % islSpan - 14;
+        isl.group.position.set(
+          isl.baseX,
+          state.playerY + isl.baseY + Math.sin(elapsedRenderTime * 1.3 + isl.phase) * 0.28,
+          state.playerZ + relZ
+        );
       }
     }
 
@@ -903,11 +1272,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       p.mesh.rotation.set(t * 1.4, t * 0.9, t * 0.6);
     }
 
-    // Gently sway riverside reeds and drift sunlit god-rays
+    // Gently sway riverside reeds and recycle them infinitely along playerZ
     if (reedInst.visible) {
+      const reedSpan = 76;
       for (let i = 0; i < reedCount; i++) {
         const rd = reedBaseData[i];
-        reedDummy.position.set(rd.x, -0.1, rd.z);
+        const relZ = ((rd.z - state.playerZ + 10) % reedSpan + reedSpan) % reedSpan - 10;
+        reedDummy.position.set(rd.x, -0.1, state.playerZ + relZ);
         reedDummy.rotation.set(
           Math.sin(elapsedRenderTime * 2.1 + rd.phase) * 0.14,
           rd.phase,
@@ -926,6 +1297,40 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     // Update runner
     runner.update(state, stonesById, dt);
 
+    // Glowing lantern mote trail in Cloud Gorge / high sky altitude or during Flow ×3+
+    const inSky = currentCrossingId === 'cloud' || state.playerY > 4.5;
+    if (
+      !reducedMotion &&
+      (inSky || state.flowMultiplier >= 3) &&
+      (state.playerState === 'Airborne' || state.playerState === 'Grounded' || state.playerState === 'Cleared')
+    ) {
+      lanternTrailTimer += dt;
+      const emitInterval = state.flowMultiplier >= 4 ? 0.045 : 0.075;
+      if (lanternTrailTimer >= emitInterval) {
+        lanternTrailTimer = 0;
+        const glowColor = inSky ? 0xffd573 : 0x7ce8f5;
+        const m = new THREE.Mesh(
+          sharedParticleGeo,
+          new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.9 })
+        );
+        m.scale.setScalar(0.55);
+        m.position.set(
+          state.playerX + (Math.random() - 0.5) * 0.45,
+          state.playerY + 0.35 + Math.random() * 0.45,
+          state.playerZ - 0.25
+        );
+        vfxGroup.add(m);
+        particles.push({
+          mesh: m,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: 0.7 + Math.random() * 0.6,
+          vz: -0.6 - Math.random() * 0.5,
+          age: 0,
+          maxAge: 0.65 + Math.random() * 0.25,
+        });
+      }
+    }
+
     // Update expanding rings
     for (let i = rings.length - 1; i >= 0; i--) {
       const r = rings[i];
@@ -943,12 +1348,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Update splash particles
+    // Update splash/celebration particles (dispose per-particle material on expiry)
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.age += dt;
       if (p.age >= p.maxAge) {
         vfxGroup.remove(p.mesh);
+        if (!Array.isArray(p.mesh.material)) {
+          p.mesh.material.dispose();
+        }
         particles.splice(i, 1);
       } else {
         p.vy -= 12 * dt;
@@ -1008,8 +1416,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   };
 
   const resize = (): void => {
-    const w = canvas.clientWidth || window.innerWidth;
-    const h = canvas.clientHeight || window.innerHeight;
+    const w = Math.max(1, window.visualViewport?.width ?? window.innerWidth);
+    const h = Math.max(1, window.visualViewport?.height ?? window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 44 : 34;
     camera.updateProjectionMatrix();
