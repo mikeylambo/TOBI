@@ -23,7 +23,15 @@ export interface DailySubmitResponse {
   offline?: boolean;
 }
 
-const ENDPOINT = '/api/daily-leaderboard';
+function getEndpoint(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host.endsWith('.itch.zone') || host.endsWith('.itch.io') || host === 'itch.io') {
+      return 'https://tobi-weld.vercel.app/api/daily-leaderboard';
+    }
+  }
+  return '/api/daily-leaderboard';
+}
 
 async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 4500): Promise<Response> {
   const ctrl = new AbortController();
@@ -41,7 +49,7 @@ export async function fetchDailyLeaderboard(
 ): Promise<DailyLeaderboardResponse> {
   try {
     const res = await fetchWithTimeout(
-      `${ENDPOINT}?date=${encodeURIComponent(date)}&mode=${encodeURIComponent(mode)}`
+      `${getEndpoint()}?date=${encodeURIComponent(date)}&mode=${encodeURIComponent(mode)}`
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as DailyLeaderboardResponse;
@@ -65,7 +73,7 @@ export async function submitDailyScore(payload: {
   milestones: number;
 }): Promise<DailySubmitResponse> {
   try {
-    const res = await fetchWithTimeout(ENDPOINT, {
+    const res = await fetchWithTimeout(getEndpoint(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
