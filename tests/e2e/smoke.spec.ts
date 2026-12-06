@@ -22,6 +22,12 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
 
   await page.goto('/');
 
+  // 0. Interactive "PRESS START" boot splash
+  const splashBtn = page.locator('#btn-splash-start');
+  if (await splashBtn.isVisible().catch(() => false)) {
+    await splashBtn.click();
+  }
+
   // 1. Title → Hub → Start Calm Ford
   await expect(page.locator('[data-screen="title"]')).toBeVisible();
   await page.click('#btn-enter');

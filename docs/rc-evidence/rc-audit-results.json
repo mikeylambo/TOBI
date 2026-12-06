@@ -1,21 +1,22 @@
 {
-  "auditedAt": "2026-12-06T16:58:05.875Z",
+  "auditedAt": "2026-12-06T18:04:28.021Z",
   "commits": {
-    "main": "a187312",
-    "ytPlayable": "babc3f7"
+    "main": "94f159d",
+    "ytPlayable": "61d81fa"
   },
   "check1_wobbleRecovery": {
     "passed": true,
     "wrongKeyPressed": "a",
-    "recoveryKeyPressed": "j",
+    "recoveryKeyPressed": "d",
     "stateAfterWrongKey": "Wobbling",
-    "wobbleTip": "Steady — press [J] cleanly to recover",
+    "wobbleTip": "Steady — press [D] cleanly to recover",
     "calloutDuringRecovery": "COMPOSED!",
     "stateAfterRecovery": "Grounded",
     "stonesBefore": 1,
     "stonesAfter": 2,
     "savedCount": 1,
     "flowMultiplierAfterRecovery": 1,
+    "creditsText": "Designed, Developed, Music by Mikey Lambo",
     "pageErrors": []
   },
   "check2_dailyMidnightRollover": {
@@ -53,7 +54,7 @@
   "check3_channels": {
     "publicWeb_vercel": {
       "artifact": "dist/ (deployed via Vercel from main)",
-      "commit": "a187312",
+      "commit": "94f159d",
       "liveUrl": "https://tobi-weld.vercel.app",
       "liveHomeStatus": 200,
       "liveApiStatus": 200,
@@ -63,8 +64,8 @@
     },
     "youtubePlayables_zip": {
       "artifact": "tobi-yt-playable.zip",
-      "zipSizeBytes": 5542357,
-      "commit": "babc3f7",
+      "zipSizeBytes": 5542569,
+      "commit": "61d81fa",
       "bootedDirectToPlaying": true,
       "stonesBefore": 0,
       "stonesAfter": 1,
@@ -83,8 +84,8 @@
     },
     "itchIo_zip": {
       "artifact": "tobi-itch.zip",
-      "zipSizeBytes": 5542108,
-      "commit": "a187312",
+      "zipSizeBytes": 5542964,
+      "commit": "94f159d",
       "bootedUnderSubpath": true,
       "stonesBefore": 0,
       "stonesAfter": 1,

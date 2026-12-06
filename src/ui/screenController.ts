@@ -30,6 +30,7 @@ export type ScreenName =
   | 'results'
   | 'settings'
   | 'howto'
+  | 'credits'
   | 'leaderboard';
 
 export interface ScreenCallbacks {
@@ -243,6 +244,7 @@ export function createScreenController(
               <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-howto">HOW TO PLAY</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
+              <button class="tobi-btn secondary" id="btn-title-credits">CREDITS</button>
             </div>
           </div>
         </div>
@@ -258,6 +260,33 @@ export function createScreenController(
       root.querySelector('#btn-title-settings')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         openSettingsFrom('title');
+      });
+      root.querySelector('#btn-title-credits')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        setScreen('credits');
+      });
+      return;
+    }
+
+    if (screen === 'credits') {
+      root.innerHTML = `
+        <div class="tobi-overlay" data-screen="credits">
+          <div class="tobi-card" style="max-width:440px;">
+            <div class="tobi-card-brand" style="margin-bottom:8px;">
+              ${WORDMARK_EMBLEM_SVG}
+              <h2 class="tobi-card-title">CREDITS</h2>
+            </div>
+            <p class="tobi-credits-line" style="font-size:16px;font-weight:700;color:var(--stone-ink);margin:14px 0 22px;line-height:1.5;">
+              Designed, Developed, Music by Mikey Lambo
+            </p>
+            <div class="tobi-row" style="margin:0;">
+              <button class="tobi-btn primary-glow" id="btn-credits-back">BACK</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#btn-credits-back')?.addEventListener('click', () => {
+        setScreen('title');
       });
       return;
     }

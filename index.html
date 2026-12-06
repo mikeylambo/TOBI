@@ -21,13 +21,16 @@
   <style>
     html,body,#game{margin:0;width:100%;height:100%;overflow:hidden;background:#091820;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
     #game-canvas{display:block;width:100%;height:100%;touch-action:none}
-    @keyframes bootSplashOut{0%,68%{opacity:1;visibility:visible}100%{opacity:0;visibility:hidden;pointer-events:none}}
-    #boot-splash{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,rgba(16,46,56,.42) 0%,rgba(9,24,32,.88) 100%),url('./art/key-art.jpg') center/cover no-repeat;animation:bootSplashOut 1.45s cubic-bezier(.22,1,.36,1) forwards;pointer-events:none}
+    @keyframes splashPulse{0%,100%{box-shadow:0 10px 28px rgba(9,24,32,.42),0 0 0 0 rgba(255,253,248,.38)}50%{box-shadow:0 14px 34px rgba(9,24,32,.52),0 0 0 11px rgba(255,253,248,0)}}
+    #boot-splash{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:radial-gradient(circle at 50% 45%,rgba(16,46,56,.36) 0%,rgba(9,24,32,.86) 100%),url('./art/key-art.jpg') center/cover no-repeat;opacity:1;visibility:visible;transition:opacity 520ms cubic-bezier(.22,1,.36,1),visibility 520ms linear;cursor:pointer}
+    #boot-splash.is-dismissed{opacity:0;visibility:hidden;pointer-events:none}
+    #btn-splash-start{appearance:none;border:2px solid rgba(255,253,248,.85);background:rgba(19,122,140,.92);color:#fffdf8;font-family:'Outfit',system-ui,-apple-system,sans-serif;font-size:15px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;padding:15px 38px;border-radius:999px;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:splashPulse 2.2s ease-in-out infinite;transition:transform 140ms ease,background 140ms ease}
+    #btn-splash-start:hover,#btn-splash-start:focus-visible{background:#188da1;transform:scale(1.04);outline:none}
   </style>
 </head>
 <body>
-  <div id="boot-splash" aria-hidden="true">
-    <svg width="248" height="68" viewBox="0 0 248 68" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <div id="boot-splash" role="dialog" aria-label="TOBI Start Screen">
+    <svg width="268" height="74" viewBox="0 0 248 68" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 8px 22px rgba(9,24,32,.55))">
       <ellipse cx="22" cy="48" rx="14" ry="8" fill="#F2EDE2" stroke="#18A3B8" stroke-width="3.5"/>
       <ellipse cx="40" cy="31" rx="12" ry="7" fill="#FFFDF8" stroke="#EB643B" stroke-width="3.5"/>
       <ellipse cx="27" cy="15" rx="9" ry="5.5" fill="#FFF7E6" stroke="#F0A32E" stroke-width="3"/>
@@ -37,6 +40,7 @@
       <rect x="220" y="25" width="11" height="31" rx="5.5" fill="#FFFDF8"/>
       <circle cx="225.5" cy="15" r="5.5" fill="#EB643B"/>
     </svg>
+    <button type="button" id="btn-splash-start">PRESS START</button>
   </div>
   <div id="game"><canvas id="game-canvas"></canvas></div>
   <div id="ui"></div>

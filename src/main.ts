@@ -186,7 +186,30 @@ const screenController = createScreenController(uiRoot, {
 screenController.setSelection(initialMode, initialCrossing, initialStage, initialChaos);
 // Guard against stray address-bar Enter / key events on page load skipping the Title screen
 inputManager.setMenuGuardFrames(24);
+
+// Interactive "PRESS START" boot splash — waits for player gesture so music begins cleanly on entry
+const bootSplashEl = document.getElementById('boot-splash');
+let splashActive = Boolean(bootSplashEl && !bootSplashEl.classList.contains('is-dismissed'));
+const dismissBootSplash = (unlockAudio = true): void => {
+  if (!splashActive) return;
+  splashActive = false;
+  if (unlockAudio) {
+    audio.unlock();
+    audio.setSuspended(false);
+  }
+  bootSplashEl?.classList.add('is-dismissed');
+  inputManager.setMenuGuardFrames(18);
+};
+if (bootSplashEl) {
+  bootSplashEl.addEventListener('click', () => dismissBootSplash(true));
+  document.getElementById('btn-splash-start')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismissBootSplash(true);
+  });
+}
+
 if (params.get('instant') === '1' || params.get('play') === '1') {
+  dismissBootSplash(false);
   startRun(initialMode, initialCrossing, initialStage, initialChaos, initialSeed);
 }
 
@@ -209,11 +232,21 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   const screen = screenController.getScreen();
   let events: SimEvent[] = [];
 
+  if (splashActive) {
+    if (frame.confirmPressed || frame.pausePressed) {
+      dismissBootSplash(true);
+    }
+    return { events, frame };
+  }
+
   if (frame.justPressed.length > 0 || frame.confirmPressed) {
     audio.unlock();
   }
 
-  if (screen === 'title' && frame.confirmPressed) {
+  if (screen === 'credits' && frame.pausePressed) {
+    screenController.setScreen('title');
+    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  } else if (screen === 'title' && frame.confirmPressed) {
     screenController.setScreen('hub');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   } else if (screen === 'hub') {
