@@ -149,6 +149,29 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 16), skyMat);
   scene.add(skyDome);
 
+  // Smooth cross-faded painterly skybox spheres (eliminates 1-frame skybox snap across biomes)
+  const daySkyMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const daySkySphere = new THREE.Mesh(new THREE.SphereGeometry(108, 32, 20), daySkyMat);
+  daySkySphere.visible = false;
+  scene.add(daySkySphere);
+
+  const cloudSkyMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    fog: false,
+  });
+  const cloudSkySphere = new THREE.Mesh(new THREE.SphereGeometry(104, 32, 20), cloudSkyMat);
+  cloudSkySphere.visible = false;
+  scene.add(cloudSkySphere);
+
   // Real Painterly Equirectangular Skyboxes + PMREM Image-Based Lighting (IBL)
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
@@ -159,16 +182,32 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   let cloudSkyTex: THREE.Texture | null = null;
   let cloudEnvTex: THREE.Texture | null = null;
   let skyboxIsCloud = false;
+  let smoothSkyBlend = 0;
+  let smoothBiomeProgress = 0;
 
   const refreshSkyEnvironment = (forceCloud?: boolean): void => {
     const useCloud = forceCloud ?? currentCrossingId === 'cloud';
     skyboxIsCloud = useCloud;
-    const sky = useCloud ? cloudSkyTex : daySkyTex;
     const env = useCloud ? cloudEnvTex : dayEnvTex;
-    if (sky && env) {
-      scene.background = sky;
+    if (daySkyTex) {
+      daySkyMat.map = daySkyTex;
+      daySkyMat.needsUpdate = true;
+      daySkySphere.visible = true;
+    }
+    if (cloudSkyTex) {
+      cloudSkyMat.map = cloudSkyTex;
+      cloudSkyMat.needsUpdate = true;
+      cloudSkySphere.visible = true;
+      if (currentCrossingId === 'cloud') {
+        cloudSkyMat.opacity = 1;
+      }
+    }
+    if (env) {
       scene.environment = env;
       scene.environmentIntensity = useCloud ? 0.85 : 0.72;
+    }
+    if (daySkyTex || cloudSkyTex) {
+      scene.background = null;
       skyDome.visible = false;
     } else {
       scene.background = null;
@@ -313,8 +352,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     roughness: 0.92,
     flatShading: true,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0,
   });
+  const cloudPuffs: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; zOffset: number; phase: number }> = [];
   for (let i = 0; i < 28; i++) {
     const puff = new THREE.Mesh(
       new THREE.DodecahedronGeometry(1.4 + (i % 3) * 0.65, 0),
@@ -325,8 +365,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     // Keep center stone corridor clear; lower sea-of-clouds sits 4.2m–6.4m beneath stones
     const xPos = i % 3 === 0 ? ((i * 5.3) % 10) - 5 : side * (6.2 + ((i * 2.9) % 10));
     const yPos = i % 3 === 0 ? -4.8 - (i % 3) * 0.6 : -3.4 - (i % 4) * 0.65;
-    puff.position.set(xPos, yPos, i * 4.2 - 12);
+    const zOff = i * 4.2 - 12;
+    puff.position.set(xPos, yPos, zOff);
     cloudGroup.add(puff);
+    cloudPuffs.push({ mesh: puff, baseX: xPos, baseY: yPos, zOffset: zOff, phase: i * 0.65 });
   }
   cloudGroup.visible = false;
   scene.add(cloudGroup);
@@ -1112,14 +1154,28 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     waterMat.uniforms.uSunColor.value.setHex(pal.sun);
     waterMat.uniforms.uFlowSpeed.value = pal.flowSpeed;
 
+    smoothSkyBlend = crossingId === 'cloud' ? 1 : 0;
+    smoothBiomeProgress = crossingId === 'cloud' ? 2 : crossingId === 'spillway' ? 1 : 0;
+    cloudMat.opacity = crossingId === 'cloud' ? 0.88 : 0;
+    cloudMat.color.setHex(0xfff8ef);
+    cloudSkyMat.opacity = crossingId === 'cloud' ? 1 : 0;
+    cloudSkyMat.color.setHex(0xffffff);
+    daySkyMat.color.setHex(0xffffff);
+    waterMesh.position.y = -0.32;
+    corridorGroup.position.y = 0;
+    reedInst.position.y = 0;
+    floatingLanternGroup.position.y = 0;
+    mountainRangeGroup.position.y = 0;
+    skyIslandsGroup.position.y = 0;
+
     scene.fog = new THREE.Fog(pal.fog, 24, 64);
     sun.color.setHex(pal.sun);
     sun.intensity = pal.sunIntensity;
+    hemi.color.setHex(0xdff5ff);
     petalMat.color.setHex(pal.petalColor);
     waterMesh.visible = crossingId !== 'cloud';
     reedInst.visible = crossingId !== 'cloud';
     corridorGroup.visible = crossingId !== 'cloud';
-    corridorGroup.position.y = 0;
     floatingLanternGroup.visible = crossingId !== 'cloud';
     cloudGroup.visible = crossingId === 'cloud';
     skyIslandsGroup.visible = crossingId === 'cloud';
@@ -1242,36 +1298,75 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       syncedStoneCount = state.graph.stones.length;
     }
 
-    // Endless / Daily altitude sky/cloud blending + hide river gorge cleanly once high in Cloud Gorge
+    // Smooth 4-biome atmosphere & geometry transitions (Sunlit River -> Golden Rapids -> Cloud Gorge -> Twilight Summit)
     if (currentCrossingId === 'endless' || currentCrossingId === 'daily') {
-      const skyBlend = Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
-      cloudGroup.visible = skyBlend > 0.25;
-      skyIslandsGroup.visible = skyBlend > 0.22;
-      waterMesh.visible = skyBlend < 0.85;
-      reedInst.visible = skyBlend < 0.55;
-      corridorGroup.visible = skyBlend < 0.85;
-      corridorGroup.position.y = -skyBlend * 11;
-      floatingLanternGroup.visible = skyBlend < 0.65;
-      mountainRangeGroup.visible = skyBlend < 0.85;
+      const targetSkyBlend = Math.min(1, Math.max(0, (state.playerY - 1.2) / 8.8));
+      const targetBiome = Math.min(3, Math.max(0, state.stonesCrossed / 25));
+      const damp = Math.min(1, dt * 2.4);
+      smoothSkyBlend += (targetSkyBlend - smoothSkyBlend) * damp;
+      smoothBiomeProgress += (targetBiome - smoothBiomeProgress) * damp;
 
-      const wantCloudSky = skyBlend > 0.58;
-      if (wantCloudSky !== skyboxIsCloud) {
-        refreshSkyEnvironment(wantCloudSky);
+      // Cross-fade skybox spheres smoothly (zero 1-frame snap) + deepen tint in Twilight Summit (75+)
+      const skyCross = Math.min(1, Math.max(0, (smoothSkyBlend - 0.12) / 0.68));
+      const twilightT = Math.min(1, Math.max(0, smoothBiomeProgress - 2.0)); // 0 at Stone 50 -> 1 at Stone 75+
+      const goldenT = Math.min(1, Math.max(0, smoothBiomeProgress)); // 0 at Stone 0 -> 1 at Stone 25+
+      cloudSkyMat.opacity = skyCross;
+      daySkyMat.color.setHex(0xffffff).lerp(new THREE.Color(0xffe4c4), Math.min(1, goldenT) * 0.25);
+      cloudSkyMat.color.setHex(0xffffff).lerp(new THREE.Color(0x7c6cb0), twilightT * 0.55);
+
+      const wantCloudEnv = smoothSkyBlend > 0.5;
+      if (wantCloudEnv !== skyboxIsCloud) {
+        refreshSkyEnvironment(wantCloudEnv);
       }
 
-      const zA = new THREE.Color(BIOME_PALETTES.ford.zenith);
-      const zB = new THREE.Color(BIOME_PALETTES.cloud.zenith);
-      const hA = new THREE.Color(BIOME_PALETTES.ford.horizon);
-      const hB = new THREE.Color(BIOME_PALETTES.cloud.horizon);
-      skyMat.uniforms.uZenithColor.value.copy(zA.lerp(zB, skyBlend));
-      skyMat.uniforms.uHorizonColor.value.copy(hA.lerp(hB, skyBlend));
-      if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyMat.uniforms.uHorizonColor.value);
-      const mA = new THREE.Color(0x5c8090);
-      const mB = new THREE.Color(0x7c5e82);
-      mountainMat.color.copy(mA.lerp(mB, skyBlend));
-      const fA = new THREE.Color(0x8aa8b8);
-      const fB = new THREE.Color(0xb88b9c);
-      mountainFarMat.color.copy(fA.lerp(fB, skyBlend));
+      // Clouds fade in smoothly from opacity 0 -> 0.88 (no pop-in)
+      const cloudFade = Math.min(1, Math.max(0, (smoothSkyBlend - 0.08) / 0.52));
+      cloudGroup.visible = cloudFade > 0.01;
+      cloudMat.opacity = cloudFade * 0.88;
+      cloudMat.color.setHex(0xfff6ec).lerp(new THREE.Color(0xcabbe8), twilightT * 0.65);
+
+      // Sky islands rise smoothly up from beneath the cloud sea (no pop-in)
+      const islandRise = Math.min(1, Math.max(0, (smoothSkyBlend - 0.14) / 0.50));
+      skyIslandsGroup.visible = islandRise > 0.01;
+      skyIslandsGroup.position.y = (1 - islandRise) * -16;
+
+      // River gorge, water, reeds, and river lanterns sink smoothly beneath the cloud sea before hiding
+      const riverHidden = smoothSkyBlend >= 0.98;
+      waterMesh.visible = !riverHidden;
+      corridorGroup.visible = !riverHidden;
+      reedInst.visible = smoothSkyBlend < 0.78;
+      floatingLanternGroup.visible = smoothSkyBlend < 0.84;
+      mountainRangeGroup.visible = !riverHidden;
+      const gorgeDrop = smoothSkyBlend * 18;
+      corridorGroup.position.y = -gorgeDrop;
+      waterMesh.position.y = -0.32 - smoothSkyBlend * 16;
+      reedInst.position.y = -gorgeDrop;
+      floatingLanternGroup.position.y = -smoothSkyBlend * 16;
+      mountainRangeGroup.position.y = -smoothSkyBlend * 12;
+
+      // Continuous 4-stop lighting, fog & sky-dome interpolation (0=Sunlit, 1=Golden, 2=Cloud, 3=Twilight)
+      const fogStops = [0xcbe8f2, 0xe6cbb0, 0xf2c2a2, 0x3a2f5c];
+      const sunStops = [0xfff5db, 0xffd9a0, 0xffc68f, 0xb8a8f0];
+      const hemiSkyStops = [0xdff5ff, 0xffeacc, 0xffe0d0, 0x6b5b9e];
+      const zenithStops = [0x3b8ec9, 0x4573a6, 0x5c4d8a, 0x1d1838];
+      const seg = Math.min(2, Math.floor(smoothBiomeProgress));
+      const localT = smoothBiomeProgress - seg;
+
+      const lerpHex = (stops: number[]) =>
+        new THREE.Color(stops[seg]).lerp(new THREE.Color(stops[seg + 1]), localT);
+
+      const curFog = lerpHex(fogStops);
+      const curSun = lerpHex(sunStops);
+      const curHemi = lerpHex(hemiSkyStops);
+      const curZenith = lerpHex(zenithStops);
+
+      skyMat.uniforms.uZenithColor.value.copy(curZenith);
+      skyMat.uniforms.uHorizonColor.value.copy(curFog);
+      if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(curFog);
+      sun.color.copy(curSun);
+      hemi.color.copy(curHemi);
+      mountainMat.color.setHex(0x5c8090).lerp(new THREE.Color(0x7c5e82), Math.min(1, smoothBiomeProgress / 2)).lerp(new THREE.Color(0x3a2e58), twilightT * 0.65);
+      mountainFarMat.color.setHex(0x8aa8b8).lerp(new THREE.Color(0xb88b9c), Math.min(1, smoothBiomeProgress / 2)).lerp(new THREE.Color(0x4c3f70), twilightT * 0.65);
     }
 
     // Process sim events for VFX & shake
@@ -1467,14 +1562,20 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
 
     if (mountainRangeGroup.visible) {
-      mountainRangeGroup.position.set(0, 0, state.playerZ + 66);
+      mountainRangeGroup.position.x = 0;
+      mountainRangeGroup.position.z = state.playerZ + 66;
     }
 
     if (cloudGroup.visible) {
-      cloudGroup.position.y = Math.max(4, state.playerY);
-      cloudGroup.position.z = Math.floor(state.playerZ / 16) * 16;
-      for (let i = 0; i < cloudGroup.children.length; i++) {
-        cloudGroup.children[i].position.x += Math.sin(elapsedRenderTime * 0.4 + i) * dt * 0.12;
+      const cloudSpan = 116;
+      const baseCloudY = Math.max(4, state.playerY);
+      for (const cp of cloudPuffs) {
+        const relZ = ((cp.zOffset - state.playerZ + 16) % cloudSpan + cloudSpan) % cloudSpan - 16;
+        cp.mesh.position.set(
+          cp.baseX + Math.sin(elapsedRenderTime * 0.35 + cp.phase) * 0.65,
+          baseCloudY + cp.baseY,
+          state.playerZ + relZ
+        );
       }
     }
 
@@ -1658,6 +1759,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     camera.position.set(camX + sx, camY + sy, camZ);
     camera.lookAt(lookX, lookY, lookZ);
     skyDome.position.copy(camera.position);
+    daySkySphere.position.copy(camera.position);
+    cloudSkySphere.position.copy(camera.position);
 
     // Follow player with shadow light
     sun.position.set(state.playerX + 10, state.playerY + 18, state.playerZ + 6);
