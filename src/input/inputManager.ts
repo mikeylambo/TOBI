@@ -79,7 +79,13 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     options.getGamepads ??
     (() => (typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : []));
 
-  let activeDevice: InputDevice = 'keyboard';
+  const detectInitialTouch = (): boolean =>
+    typeof window !== 'undefined' &&
+    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+      new URLSearchParams(window.location.search).get('touch') === '1');
+
+  let activeDevice: InputDevice = !chaosKeys && detectInitialTouch() ? 'touch' : 'keyboard';
   let gamepadBrand: GamepadBrand = 'xbox';
   let hadConnectedPad = false;
   let menuGuardFrames = 0;
@@ -132,16 +138,23 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     const onUp = (e: KeyboardEvent): void => {
       handleKeyUp(e.code);
     };
+    const onPointerDown = (e: PointerEvent): void => {
+      if (e.pointerType === 'touch' && !chaosKeys) {
+        activeDevice = 'touch';
+      }
+    };
     const onBlur = (): void => {
       kbHeldCodes.clear();
       clearTouch();
     };
     win.addEventListener('keydown', onDown);
     win.addEventListener('keyup', onUp);
+    win.addEventListener('pointerdown', onPointerDown, { passive: true });
     win.addEventListener('blur', onBlur);
     return () => {
       win.removeEventListener('keydown', onDown);
       win.removeEventListener('keyup', onUp);
+      win.removeEventListener('pointerdown', onPointerDown);
       win.removeEventListener('blur', onBlur);
     };
   };
