@@ -158,6 +158,12 @@ try {
     await stepFrames(page, 20);
     const onStone0 = await getNextInfo(page);
 
+    // Verify accidental 'r' press mid-run does NOT wipe the active run!
+    await page.keyboard.press('r');
+    await stepFrames(page, 2);
+    const afterMidRunR = await getNextInfo(page);
+    const midRunRSafe = afterMidRunR.stonesCrossed === 1 && afterMidRunR.playerState === 'Grounded';
+
     // Press a guaranteed WRONG key -> Wobbling, then IMMEDIATELY recover before the 450ms wobble timer expires
     const wrongSlot = Object.keys(SLOT_TO_KEY).find((k) => !onStone0.allowed.includes(k));
     await page.keyboard.press(SLOT_TO_KEY[wrongSlot]);
@@ -181,12 +187,14 @@ try {
 
     report.check1_wobbleRecovery = {
       passed:
+        midRunRSafe &&
         onStone0.playerState === 'Grounded' &&
         wobbling.playerState === 'Wobbling' &&
         recovered.playerState === 'Grounded' &&
         recovered.stonesCrossed === onStone0.stonesCrossed + 1 &&
         recovered.savedCount === 1 &&
         pageErrors.length === 0,
+      midRunRSafe,
       wrongKeyPressed: SLOT_TO_KEY[wrongSlot],
       recoveryKeyPressed: SLOT_TO_KEY[onStone0.nextSlot],
       stateAfterWrongKey: wobbling.playerState,

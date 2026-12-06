@@ -88,6 +88,7 @@ const getPbStoneFor = (crossingId: CrossingId, mode: GameMode, dailyDateKey = ac
 };
 
 let runStartPbStones = 0;
+let runUsedExtendedWobble = saveData.settings.extendedWobble;
 
 const startRun = (
   mode: GameMode,
@@ -102,6 +103,7 @@ const startRun = (
   }
   const seed = resolveSeed(crossingId, seedOverride, activeDailyDateKey);
   runStartPbStones = getPbStoneFor(crossingId, mode, activeDailyDateKey);
+  runUsedExtendedWobble = saveData.settings.extendedWobble;
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
@@ -172,6 +174,9 @@ const screenController = createScreenController(uiRoot, {
     );
     inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
     engine.setExtendedWobble(saveData.settings.extendedWobble);
+    if (saveData.settings.extendedWobble) {
+      runUsedExtendedWobble = true;
+    }
   },
   onSetPlayerName: (name) => {
     saveData = saveStore.setPlayerName(name);
@@ -254,10 +259,10 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       screenController.setScreen('title');
       inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
     }
-    if (frame.justPressed.includes('L0')) screenController.cycleMode(-1);
-    if (frame.justPressed.includes('L3')) screenController.cycleMode(1);
-    if (frame.justPressed.includes('L1')) screenController.cycleCrossing(1);
-    if (frame.justPressed.includes('L2')) screenController.cycleCrossing(-1);
+    if (frame.justPressed.includes('L0') || frame.justPressed.includes('KEY_A')) screenController.cycleMode(-1);
+    if (frame.justPressed.includes('L3') || frame.justPressed.includes('KEY_F')) screenController.cycleMode(1);
+    if (frame.justPressed.includes('L1') || frame.justPressed.includes('KEY_S')) screenController.cycleCrossing(1);
+    if (frame.justPressed.includes('L2') || frame.justPressed.includes('KEY_D')) screenController.cycleCrossing(-1);
     if (frame.confirmPressed) {
       const sel = screenController.getSelection();
       startRun(sel.mode, sel.crossingId, sel.stage, sel.chaosKeys);
@@ -265,10 +270,6 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   } else if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
       pauseActiveRun();
-    } else if (frame.retryPressed && engine.getState().playerState !== 'Cleared') {
-      const s = engine.getState();
-      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
     } else {
       events = engine.step(frame);
       audio.handleEvents(events, engine.getState());
@@ -347,6 +348,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           score: stAfter.score,
           maxFlow: stAfter.maxFlow,
           dailyDateKey: stAfter.crossingId === 'daily' ? activeDailyDateKey : undefined,
+          usedExtendedWobble: runUsedExtendedWobble,
           completedGoalLabels: newlyDone.map((g) => g.label),
         });
         inputManager.clearTouch();
