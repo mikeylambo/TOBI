@@ -35,9 +35,13 @@ export interface SaveData {
   dailyBest: Record<string, EndlessRecord>;
   onboarding: {
     steppedFirst: boolean;
+    completedIntro: boolean;
     recoveredWobble: boolean;
     seenStride: boolean;
     seenTwister: boolean;
+    seenSinker: boolean;
+    seenEcho: boolean;
+    seenMist: boolean;
   };
   settings: SaveSettings;
 }
@@ -71,9 +75,13 @@ export function createDefaultSave(): SaveData {
     dailyBest: {},
     onboarding: {
       steppedFirst: false,
+      completedIntro: false,
       recoveredWobble: false,
       seenStride: false,
       seenTwister: false,
+      seenSinker: false,
+      seenEcho: false,
+      seenMist: false,
     },
     settings: {
       masterVolume: 0.85,

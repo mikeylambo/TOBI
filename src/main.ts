@@ -216,27 +216,41 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
 
       for (const ev of events) {
         if (ev.type === 'LAND') {
+          const stNow = engine.getState();
           if (!saveData.onboarding.steppedFirst) saveData = saveStore.markOnboarding('steppedFirst');
-          if (engine.getState().mode === 'stride' && !saveData.onboarding.seenStride) {
+          if (stNow.stonesCrossed >= 3 && !saveData.onboarding.completedIntro) {
+            saveData = saveStore.markOnboarding('completedIntro');
+          }
+          const landedStone = stNow.graph.stones.find((s) => s.id === ev.stoneId);
+          if (landedStone?.type === 'sinker' && !saveData.onboarding.seenSinker) {
+            saveData = saveStore.markOnboarding('seenSinker');
+          } else if (landedStone?.type === 'echo' && !saveData.onboarding.seenEcho) {
+            saveData = saveStore.markOnboarding('seenEcho');
+          } else if (landedStone?.type === 'mist' && !saveData.onboarding.seenMist) {
+            saveData = saveStore.markOnboarding('seenMist');
+          }
+          if (stNow.mode === 'stride' && !saveData.onboarding.seenStride) {
             saveData = saveStore.markOnboarding('seenStride');
           }
-          if (engine.getState().mode === 'twister' && !saveData.onboarding.seenTwister) {
+          if (stNow.mode === 'twister' && !saveData.onboarding.seenTwister) {
             saveData = saveStore.markOnboarding('seenTwister');
           }
-          if (engine.getState().crossingId === 'endless') {
+          if (stNow.crossingId === 'endless') {
             saveData = saveStore.recordEndlessScore(
-              engine.getState().mode,
-              engine.getState().stonesCrossed,
-              engine.getState().score
+              stNow.mode,
+              stNow.stonesCrossed,
+              stNow.score
             );
-          } else if (engine.getState().crossingId === 'daily') {
+          } else if (stNow.crossingId === 'daily') {
             saveData = saveStore.recordDailyScore(
               getDailyDateKey(),
-              engine.getState().mode,
-              engine.getState().stonesCrossed,
-              engine.getState().score
+              stNow.mode,
+              stNow.stonesCrossed,
+              stNow.score
             );
           }
+        } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
+          saveData = saveStore.markOnboarding('seenEcho');
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {

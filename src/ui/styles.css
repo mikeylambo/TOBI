@@ -28,6 +28,17 @@
   50% { transform: translateY(-5px); }
 }
 
+@keyframes tobiHintPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(229, 147, 38, 0.72), 0 8px 18px rgba(10, 24, 30, 0.24);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(229, 147, 38, 0), 0 8px 22px rgba(229, 147, 38, 0.45);
+    transform: scale(1.07);
+  }
+}
+
 #ui {
   position: fixed;
   inset: 0;
@@ -551,6 +562,12 @@
   transform: scale(0.91);
   background: #fffdf8;
   box-shadow: 0 2px 8px rgba(10, 24, 30, 0.28);
+}
+
+.tobi-pad.hint-pulse {
+  border-color: #e59326;
+  background: #fff8e6;
+  animation: tobiHintPulse 1.15s ease-in-out infinite;
 }
 
 .tobi-pad.pos-top { left: 51px; top: 0; }

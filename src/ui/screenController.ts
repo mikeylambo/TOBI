@@ -636,26 +636,59 @@ export function createScreenController(
       ? `${state.stonesCrossed} STONES · ${state.score}`
       : `${state.stonesCrossed} / ${totalMain}`;
 
-    // Diegetic retiring onboarding micro-tip (§22) + post-splash recovery cue
+    // Live contextual onboarding micro-tips (§22) — retires automatically once learned
     const verb = isTouchDevice() ? 'Tap' : 'Press';
+    const curStone =
+      state.currentStoneId !== null
+        ? state.graph.stones.find((s) => s.id === state.currentStoneId) ?? null
+        : null;
+    const nextStone =
+      state.currentStoneId === null
+        ? state.graph.stones[0] ?? null
+        : curStone && curStone.nextIds.length > 0
+          ? state.graph.stones.find((s) => s.id === curStone.nextIds[0]) ?? null
+          : null;
+
     let tip = '';
-    if (state.twisterResumeHoldRequired && state.currentStoneId !== null) {
-      const cur = state.graph.stones.find((s) => s.id === state.currentStoneId);
-      if (cur) tip = `Hold [${getGlyph(cur.slot)}] to resume`;
+    let pulseSlot: LogicalSlot | null = null;
+    if (state.twisterResumeHoldRequired && curStone) {
+      tip = `Hold [${getGlyph(curStone.slot)}] to resume`;
+      pulseSlot = curStone.slot;
     } else if (postSplashTip && (state.playerState === 'Falling' || state.playerState === 'BankIdle')) {
       tip = postSplashTip;
-    } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble) {
-      const cur = state.currentStoneId !== null ? state.graph.stones.find((s) => s.id === state.currentStoneId) : null;
-      const next = cur && cur.nextIds.length > 0 ? state.graph.stones.find((s) => s.id === cur.nextIds[0]) : null;
-      if (next) tip = `Steady — ${verb.toLowerCase()} [${getGlyph(next.slot)}] to recover`;
-    } else if (state.playerState === 'BankIdle') {
-      const first = state.graph.stones[0];
-      if (state.mode === 'stride' && !save.onboarding.seenStride && first) {
-        tip = `Left foot, right foot · ${verb} [${getGlyph(first.slot)}]`;
-      } else if (state.mode === 'twister' && !save.onboarding.seenTwister && first) {
-        tip = `Hold [${getGlyph(first.slot)}] to stay planted, then hold the next stone`;
-      } else if (!save.onboarding.steppedFirst && first) {
-        tip = `${verb} [${getGlyph(first.slot)}] to step`;
+    } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble && nextStone) {
+      tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] cleanly to recover`;
+      pulseSlot = nextStone.slot;
+    } else if (state.playerState === 'BankIdle' && nextStone) {
+      if (state.mode === 'stride' && !save.onboarding.seenStride) {
+        tip = `Left foot, right foot · ${verb} [${getGlyph(nextStone.slot)}]`;
+        pulseSlot = nextStone.slot;
+      } else if (state.mode === 'twister' && !save.onboarding.seenTwister) {
+        tip = `Hold [${getGlyph(nextStone.slot)}] to stay planted, then hold the next stone`;
+        pulseSlot = nextStone.slot;
+      } else if (!save.onboarding.completedIntro) {
+        tip = `${verb} [${getGlyph(nextStone.slot)}] to leap onto the first stone`;
+        pulseSlot = nextStone.slot;
+      }
+    } else if (
+      (state.playerState === 'Grounded' || state.playerState === 'Airborne') &&
+      nextStone
+    ) {
+      if (!save.onboarding.completedIntro && state.stonesCrossed === 1) {
+        tip = `Nice! ${verb} [${getGlyph(nextStone.slot)}] to keep your rhythm`;
+        pulseSlot = nextStone.slot;
+      } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
+        tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build Flow`;
+        pulseSlot = nextStone.slot;
+      } else if (curStone?.type === 'echo' && state.echoRemaining > 0 && !save.onboarding.seenEcho) {
+        tip = `Echo (×2) — ${verb.toLowerCase()} [${getGlyph(curStone.slot)}] once more!`;
+        pulseSlot = curStone.slot;
+      } else if (nextStone.type === 'echo' && state.mode !== 'twister' && !save.onboarding.seenEcho) {
+        tip = `Echo Stone (×2) ahead — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] twice in rhythm`;
+      } else if (nextStone.type === 'sinker' && !save.onboarding.seenSinker) {
+        tip = `Cracked Stone ahead — it sinks if you hesitate, keep moving!`;
+      } else if (nextStone.type === 'mist' && !save.onboarding.seenMist) {
+        tip = `Mist Stone revealed — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to cross`;
       }
     }
 
@@ -738,6 +771,11 @@ export function createScreenController(
     const touchDockEl = root.querySelector<HTMLElement>('#hud-touch-dock');
     if (touchDockEl) {
       touchDockEl.style.display = showTouchDock ? 'flex' : 'none';
+      if (showTouchDock) {
+        touchDockEl.querySelectorAll<HTMLButtonElement>('.tobi-pad').forEach((btn) => {
+          btn.classList.toggle('hint-pulse', pulseSlot !== null && btn.dataset.slot === pulseSlot);
+        });
+      }
     }
 
     const modeEl = root.querySelector<HTMLElement>('#hud-mode');
