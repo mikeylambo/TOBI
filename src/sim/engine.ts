@@ -441,6 +441,9 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       if (state.timeSinceLastStep > TUNING.FLOW_DECAY_IDLE && state.flowMultiplier > 1) {
         state.flowMultiplier = Math.max(1, state.flowMultiplier - 1);
         state.flowSteps = Math.max(0, (state.flowMultiplier - 1) * TUNING.FLOW_STEPS_PER_TIER);
+        if (state.flowMultiplier < TUNING.FLOW_MAX_MULTIPLIER) {
+          state.flow4Streak = 0;
+        }
         state.timeSinceLastStep = 0;
       }
 

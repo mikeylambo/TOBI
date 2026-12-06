@@ -264,4 +264,38 @@ describe('GameEngine — Twister & Endless modes', () => {
     }
     expect(swept).toBe(true);
   });
+
+  it('resets flow4Streak when Flow decays from ×4 due to idling', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 123456, chaosKeys: false });
+    // Build up to Flow ×4 with a positive flow4Streak on a stable stone
+    let safety = 0;
+    while (safety < 3000) {
+      safety++;
+      const s = engine.getState();
+      if (s.playerState === 'BankIdle') {
+        engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
+      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        if (s.flowMultiplier === 4 && s.flow4Streak >= 2 && cur.type === 'stable') break;
+        const next = getStone(engine, cur.nextIds[0]);
+        if (next.type === 'chord' && next.chordSlot) {
+          engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
+        } else {
+          engine.step(makeInput({ justPressed: [next.slot] }));
+        }
+      } else {
+        engine.step(makeInput());
+      }
+    }
+
+    expect(engine.getState().flowMultiplier).toBe(4);
+    expect(engine.getState().flow4Streak).toBeGreaterThanOrEqual(2);
+
+    // Wait past FLOW_DECAY_IDLE (1.2s = 72 frames)
+    for (let i = 0; i < 80; i++) {
+      engine.step(makeInput());
+    }
+    expect(engine.getState().flowMultiplier).toBe(3);
+    expect(engine.getState().flow4Streak).toBe(0);
+  });
 });
