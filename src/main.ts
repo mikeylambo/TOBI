@@ -4,6 +4,7 @@ import { createAudioEngine } from './audio/audioEngine';
 import { triggerHaptics } from './audio/haptics';
 import { createInputManager } from './input/inputManager';
 import { createSaveStore } from './persistence/saveStore';
+import { createYTPlayablesBridge } from './platform/ytPlayables';
 import { createSceneRenderer } from './render/sceneRenderer';
 import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
 import { createGameEngine } from './sim/engine';
@@ -52,12 +53,32 @@ const inputManager = createInputManager({
 });
 inputManager.attachWindowListeners(window);
 
+const yt = createYTPlayablesBridge();
+let ytAudioEnabled = yt.isAudioEnabled();
+
 const audio = createAudioEngine();
-audio.setVolumes(
-  saveData.settings.masterVolume,
-  saveData.settings.sfxVolume,
-  saveData.settings.musicVolume
-);
+const applyAudioVolumes = (): void => {
+  const m = ytAudioEnabled ? saveData.settings.masterVolume : 0;
+  audio.setVolumes(m, saveData.settings.sfxVolume, saveData.settings.musicVolume);
+};
+applyAudioVolumes();
+yt.onAudioChange((enabled) => {
+  ytAudioEnabled = enabled;
+  applyAudioVolumes();
+});
+void yt.loadCloudSave().then((raw) => {
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.version === saveData.version) {
+      saveStore.save(parsed);
+      saveData = saveStore.load();
+      applyAudioVolumes();
+    }
+  } catch {
+    // Ignore malformed cloud save
+  }
+});
 
 const renderer = createSceneRenderer(canvas);
 const handleViewportResize = (): void => {
@@ -154,11 +175,8 @@ const screenController = createScreenController(uiRoot, {
   onTouchUp: (pointerId) => inputManager.handleTouchUp(pointerId),
   onUpdateSettings: (partial) => {
     saveData = saveStore.updateSettings(partial);
-    audio.setVolumes(
-      saveData.settings.masterVolume,
-      saveData.settings.sfxVolume,
-      saveData.settings.musicVolume
-    );
+    applyAudioVolumes();
+    yt.saveCloudSave(JSON.stringify(saveData));
     inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
     engine.setExtendedWobble(saveData.settings.extendedWobble);
   },
@@ -175,20 +193,23 @@ if (params.get('menu') !== '1') {
   startRun(initialMode, initialCrossing, initialStage, initialChaos, initialSeed);
 }
 
-// Focus loss auto-pause + audio suspend (§20)
-window.addEventListener('blur', () => {
+// YouTube Playables + Focus loss auto-pause + audio suspend (§20)
+const pauseFromHost = (): void => {
   audio.setSuspended(true);
   if (screenController.getScreen() === 'playing') {
     engine.setPaused(true);
     screenController.setScreen('paused');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   }
-});
-window.addEventListener('focus', () => {
+};
+const resumeFromHost = (): void => {
   if (screenController.getScreen() !== 'paused') {
     audio.setSuspended(false);
   }
-});
+};
+yt.onLifecycle(pauseFromHost, resumeFromHost);
+window.addEventListener('blur', pauseFromHost);
+window.addEventListener('focus', resumeFromHost);
 
 const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
   const frame = inputManager.poll();
@@ -293,6 +314,8 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           score: stAfter.score,
           maxFlow: stAfter.maxFlow,
         });
+        yt.sendScore(stAfter.score);
+        yt.saveCloudSave(JSON.stringify(saveData));
         engine.setPaused(true);
         screenController.setScreen('results');
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
@@ -413,6 +436,8 @@ const loop = (now: number): void => {
     rawDt,
     saveData.settings.reducedMotion
   );
+  yt.signalFirstFrameReady();
+  yt.signalGameReady();
 
   screenController.update(
     engine.getState(),

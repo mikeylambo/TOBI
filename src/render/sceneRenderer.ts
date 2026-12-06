@@ -192,8 +192,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     );
   };
-  loadSkybox('/art/skybox-day.jpg', 'day');
-  loadSkybox('/art/skybox-cloud.jpg', 'cloud');
+  loadSkybox('./art/skybox-day.jpg', 'day');
+  loadSkybox('./art/skybox-cloud.jpg', 'cloud');
 
   // Volumetric-feel sunlit god-ray shafts drifting gently across the crossing
   const godRaysGroup = new THREE.Group();
@@ -330,7 +330,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   scene.add(vfxGroup);
 
   const runner = createRunnerMesh();
-  runner.loadCustomGlb('/models/tobi-runner.glb');
+  runner.loadCustomGlb('./models/tobi-runner.glb');
   scene.add(runner.root);
 
   // Procedural Limestone PBR materials

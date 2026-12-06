@@ -70,7 +70,7 @@
   justify-content: center;
   background:
     radial-gradient(circle at 50% 45%, rgba(16, 46, 56, 0.42) 0%, rgba(9, 24, 32, 0.84) 100%),
-    url('/art/key-art.jpg') center / cover no-repeat;
+    url('./art/key-art.jpg') center / cover no-repeat;
   color: #faf7f0;
   animation: tobiSplashOut 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   pointer-events: none;

@@ -87,7 +87,7 @@ export function createAudioEngine(): AudioEngine {
     }
     if (!musicAttempted && ctx && musicGain) {
       musicAttempted = true;
-      void loadFullOstTheme(ctx, musicGain, '/audio/ost-theme.m4a');
+      void loadFullOstTheme(ctx, musicGain, './audio/ost-theme.m4a');
     }
     return ctx;
   };
