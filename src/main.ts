@@ -68,6 +68,8 @@ const getPbStoneFor = (crossingId: CrossingId, mode: GameMode): number => {
   return 0;
 };
 
+let runStartPbStones = 0;
+
 const startRun = (
   mode: GameMode,
   crossingId: CrossingId,
@@ -78,6 +80,7 @@ const startRun = (
   const seed =
     seedOverride ??
     (crossingId === 'daily' ? getDailySeed() : CROSSING_CONFIGS[crossingId].defaultSeed);
+  runStartPbStones = getPbStoneFor(crossingId, mode);
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
@@ -87,9 +90,11 @@ const startRun = (
     chaosKeys,
     extendedWobble: saveData.settings.extendedWobble,
   });
-  renderer.syncCrossing(engine.getState().graph, crossingId, getPbStoneFor(crossingId, mode));
+  renderer.syncCrossing(engine.getState().graph, crossingId, runStartPbStones);
+  screenController.setRunSummary(null);
   screenController.setSelection(mode, crossingId, stage, chaosKeys);
   screenController.setScreen('playing');
+  audio.setSuspended(false);
   inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
 };
 
@@ -116,16 +121,19 @@ const screenController = createScreenController(uiRoot, {
   onNextStage: () => advanceToNextStage(),
   onPause: () => {
     engine.setPaused(true);
+    audio.setSuspended(true);
     inputManager.clearTouch();
     screenController.setScreen('paused');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
   },
   onResume: () => {
     engine.setPaused(false);
+    audio.setSuspended(false);
     screenController.setScreen('playing');
   },
   onReturnMenu: () => {
     engine.setPaused(true);
+    audio.setSuspended(false);
     inputManager.clearTouch();
     screenController.setScreen('hub');
   },
@@ -151,12 +159,18 @@ if (params.get('instant') === '1' || params.get('play') === '1') {
   startRun(initialMode, initialCrossing, initialStage, initialChaos, initialSeed);
 }
 
-// Focus loss auto-pause (§20)
+// Focus loss auto-pause + audio suspend (§20)
 window.addEventListener('blur', () => {
+  audio.setSuspended(true);
   if (screenController.getScreen() === 'playing') {
     engine.setPaused(true);
     screenController.setScreen('paused');
     inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+  }
+});
+window.addEventListener('focus', () => {
+  if (screenController.getScreen() !== 'paused') {
+    audio.setSuspended(false);
   }
 });
 
@@ -233,8 +247,27 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         }
       }
 
-      // Let the player savor the heroic victory leap + Torii fireworks before showing Results
+      // Show Endless/Daily Run Summary on meaningful runs (>=10 stones or new PB) right after splash
       const stAfter = engine.getState();
+      if (
+        (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
+        stAfter.playerState === 'Falling' &&
+        stAfter.splashTimer >= 0.55 &&
+        (stAfter.stonesCrossed >= 10 || stAfter.stonesCrossed > runStartPbStones)
+      ) {
+        screenController.setRunSummary({
+          isNewBest: stAfter.stonesCrossed > runStartPbStones && stAfter.stonesCrossed > 0,
+          stones: stAfter.stonesCrossed,
+          milestones: stAfter.milestonesCleared,
+          score: stAfter.score,
+          maxFlow: stAfter.maxFlow,
+        });
+        engine.setPaused(true);
+        screenController.setScreen('results');
+        inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+      }
+
+      // Let the player savor the heroic victory leap + Torii fireworks before showing Results
       if (stAfter.playerState === 'Cleared' && stAfter.clearTimer >= 1.35) {
         screenController.setScreen('results');
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
@@ -244,6 +277,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     if (frame.pausePressed || frame.confirmPressed) {
       screenController.clearDisconnectBanner();
       engine.setPaused(false);
+      audio.setSuspended(false);
       screenController.setScreen('playing');
     } else if (frame.retryPressed) {
       screenController.clearDisconnectBanner();
@@ -335,6 +369,8 @@ const loop = (now: number): void => {
     lastFrame = frame;
     accumulator -= TUNING.DT;
   }
+
+  audio.updatePulse(engine.getState(), rawDt);
 
   renderer.render(
     engine.getState(),

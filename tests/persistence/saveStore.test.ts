@@ -45,15 +45,15 @@ describe('SaveStore', () => {
     expect(loaded.records['ford:flow'].dryshod).toBe(true);
   });
 
-  it('unlocks Twister at 25 stones / 3,000 score and Chaos Keys at 30 stones in Endless mode', () => {
+  it('unlocks Chaos Keys at 30 stones and Twister at 100 stones in Endless mode', () => {
     const storage = createMemoryStorage();
     const store = createSaveStore(storage);
-    store.recordEndlessScore('flow', 25, 3100);
-    expect(store.load().twisterUnlocked).toBe(true);
-    expect(store.load().chaosKeysUnlocked).toBe(false);
-
     store.recordEndlessScore('flow', 30, 5000);
     expect(store.load().chaosKeysUnlocked).toBe(true);
-    expect(store.load().endlessBest.flow.stones).toBe(30);
+    expect(store.load().twisterUnlocked).toBe(false);
+
+    store.recordEndlessScore('flow', 100, 18000);
+    expect(store.load().twisterUnlocked).toBe(true);
+    expect(store.load().endlessBest.flow.stones).toBe(100);
   });
 });

@@ -5,6 +5,7 @@ import type { GameState, StoneNode } from '../sim/types';
 export interface RunnerRig {
   root: THREE.Group;
   loadCustomGlb(url: string): void;
+  triggerEchoHop(): void;
   update(state: Readonly<GameState>, stonesById: Map<number, StoneNode>, dt: number): void;
 }
 
@@ -106,6 +107,11 @@ export function createRunnerMesh(): RunnerRig {
   const rightLeg = makeLeg(-0.13, rightShoeMat);
 
   let animTime = 0;
+  let echoHopTimer = 0;
+
+  const triggerEchoHop = (): void => {
+    echoHopTimer = 0.22;
+  };
 
   const update = (
     state: Readonly<GameState>,
@@ -143,10 +149,21 @@ export function createRunnerMesh(): RunnerRig {
     );
 
     if (state.playerState === 'BankIdle' || state.playerState === 'Grounded') {
-      const breath = Math.sin(animTime * 3.4) * 0.025;
-      bodyPivot.position.y = breath;
-      leftArm.rotation.z = 0.14 + breath;
-      rightArm.rotation.z = -0.14 - breath;
+      if (echoHopTimer > 0) {
+        echoHopTimer = Math.max(0, echoHopTimer - dt);
+        const hopT = 1 - echoHopTimer / 0.22;
+        const hopY = Math.sin(hopT * Math.PI) * 0.42;
+        bodyPivot.position.y = hopY;
+        const stretch = 1 + Math.sin(hopT * Math.PI) * 0.14;
+        bodyPivot.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        leftArm.rotation.z = 0.85;
+        rightArm.rotation.z = -0.85;
+      } else {
+        const breath = Math.sin(animTime * 3.4) * 0.025;
+        bodyPivot.position.y = breath;
+        leftArm.rotation.z = 0.14 + breath;
+        rightArm.rotation.z = -0.14 - breath;
+      }
     } else if (state.playerState === 'Airborne') {
       const t = Math.min(1, state.arcProgress);
       const lean = 0.28 + (state.flowMultiplier - 1) * 0.07;
@@ -253,5 +270,5 @@ export function createRunnerMesh(): RunnerRig {
     );
   };
 
-  return { root, loadCustomGlb, update };
+  return { root, loadCustomGlb, triggerEchoHop, update };
 }

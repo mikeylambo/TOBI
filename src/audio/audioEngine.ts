@@ -3,6 +3,7 @@ import type { GameState, SimEvent } from '../sim/types';
 export interface AudioEngine {
   unlock(): void;
   handleEvents(events: SimEvent[], state: Readonly<GameState>): void;
+  updatePulse(state: Readonly<GameState>, dt: number): void;
   setVolumes(master: number, sfx: number, music: number): void;
   setSuspended(suspended: boolean): void;
 }
@@ -20,6 +21,8 @@ export function createAudioEngine(): AudioEngine {
   let sfxVol = 0.9;
   let musicVol = 0.6;
   let noteStep = 0;
+  let pulseTimer = 0;
+  let pulseIndex = 0;
 
   const ensureContext = (): AudioContext | null => {
     if (typeof window === 'undefined') return null;
@@ -76,8 +79,44 @@ export function createAudioEngine(): AudioEngine {
     const now = ac.currentTime;
     const target = musicVol * 0.25;
     musicGain.gain.cancelScheduledValues(now);
+    if (target <= 0.0001) {
+      musicGain.gain.setValueAtTime(0, now);
+      return;
+    }
     musicGain.gain.setValueAtTime(target * 0.56, now); // ~5 dB duck
-    musicGain.gain.exponentialRampToValueAtTime(Math.max(0.001, target), now + 0.4);
+    musicGain.gain.exponentialRampToValueAtTime(target, now + 0.4);
+  };
+
+  const updatePulse = (state: Readonly<GameState>, dt: number): void => {
+    if (!ctx || !musicGain || musicVol <= 0.001 || state.paused || state.playerState === 'BankIdle' || state.playerState === 'Falling') {
+      return;
+    }
+    if (state.flowMultiplier < 2) {
+      pulseTimer = 0;
+      return;
+    }
+    // Adaptive Japanese pentatonic koto/marimba groove that layers in at Flow ×2 → ×4
+    const interval = state.flowMultiplier >= 4 ? 0.24 : state.flowMultiplier === 3 ? 0.30 : 0.38;
+    pulseTimer += dt;
+    if (pulseTimer >= interval) {
+      pulseTimer -= interval;
+      const pattern = [0, 2, 4, 3, 5, 4, 2, 1];
+      const hz = PENTATONIC_HZ[pattern[pulseIndex % pattern.length]] * (state.altitudeTier >= 2 ? 1.5 : 1);
+      pulseIndex += 1;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, now);
+      const peak = Math.min(0.18, (0.06 + (state.flowMultiplier - 2) * 0.035) * musicVol);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      osc.connect(g);
+      g.connect(musicGain);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    }
   };
 
   const playTone = (
@@ -199,6 +238,7 @@ export function createAudioEngine(): AudioEngine {
       ensureContext();
     },
     handleEvents,
+    updatePulse,
     setVolumes: (master, sfx, music) => {
       masterVol = master;
       sfxVol = sfx;

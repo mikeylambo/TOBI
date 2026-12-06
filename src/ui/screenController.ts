@@ -26,9 +26,18 @@ export interface ScreenCallbacks {
   onUserGesture(): void;
 }
 
+export interface RunSummaryMeta {
+  isNewBest: boolean;
+  stones: number;
+  milestones: number;
+  score: number;
+  maxFlow: number;
+}
+
 export interface ScreenController {
   getScreen(): ScreenName;
   setScreen(screen: ScreenName): void;
+  setRunSummary(summary: RunSummaryMeta | null): void;
   openSettingsFrom(origin: 'title' | 'hub' | 'paused'): void;
   closeSettings(): void;
   openHowToFrom(origin: 'title' | 'hub' | 'paused'): void;
@@ -90,6 +99,7 @@ export function createScreenController(
   let calloutTimer = 0;
   let postSplashTip = '';
   let disconnectBanner = false;
+  let runSummary: RunSummaryMeta | null = null;
 
   const isTouchDevice = (): boolean =>
     typeof window !== 'undefined' &&
@@ -182,7 +192,7 @@ export function createScreenController(
       const modeBtns = (['flow', 'stride', 'twister'] as GameMode[])
         .map((m) => {
           if (m === 'twister' && !save.twisterUnlocked) {
-            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 3,000 pts or 25 stones to unlock">🔒 Twister</button>`;
+            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 100 stones in Endless or Daily to unlock">🔒 Twister (100)</button>`;
           }
           return `<button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">${MODE_LABELS[m].title}</button>`;
         })
@@ -236,7 +246,7 @@ export function createScreenController(
                Chaos Keys (26-Key · Keyboard Only): ${selectedChaos ? 'ON' : 'OFF'}
              </button>`
           : `<div style="font-size:12px;color:#525d68;margin-bottom:8px;">
-               Reach 30 stones to unlock <strong>Chaos Keys</strong> · 25 stones or 3,000 pts to unlock <strong>Twister</strong>
+               Reach 30 stones to unlock <strong>Chaos Keys</strong> · Reach 100 stones to unlock <strong>Twister</strong>
              </div>`;
 
       root.innerHTML = `
@@ -350,9 +360,53 @@ export function createScreenController(
 
     if (screen === 'results') {
       const cfg = CROSSING_CONFIGS[state.crossingId];
-      const hasNext =
-        state.crossingId !== 'endless' &&
-        !(state.crossingId === 'cloud' && state.stage >= 3);
+      const isEndlessOrDaily = state.crossingId === 'endless' || state.crossingId === 'daily';
+
+      if (isEndlessOrDaily) {
+        const stones = runSummary?.stones ?? state.stonesCrossed;
+        const milestones = runSummary?.milestones ?? state.milestonesCleared;
+        const score = runSummary?.score ?? state.score;
+        const maxFlow = runSummary?.maxFlow ?? state.maxFlow;
+        const isNewBest = Boolean(runSummary?.isNewBest);
+        const dateLabel = state.crossingId === 'daily' ? ` · ${getDailyDateKey()}` : '';
+        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · ⚡×${maxFlow} · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
+
+        root.innerHTML = `
+          <div class="tobi-overlay" data-screen="results">
+            <div class="tobi-card" style="max-width:480px;">
+              <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</div>
+              <h2 style="margin:0 0 12px;font-size:30px;font-weight:900;">
+                ${isNewBest ? 'NEW PERSONAL BEST!' : 'RUN COMPLETE'}
+              </h2>
+              <div class="tobi-row" style="gap:10px;margin-bottom:18px;">
+                <div class="tobi-pill">${stones} STONES</div>
+                <div class="tobi-pill">⛩️ ×${milestones}</div>
+                <div class="tobi-pill">SCORE ${score.toLocaleString()}</div>
+              </div>
+              <div class="tobi-row">
+                <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
+                <button class="tobi-btn secondary" id="btn-share-res">SHARE RESULT</button>
+                <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
+              </div>
+            </div>
+          </div>
+        `;
+        root.querySelector('#btn-retry-res')?.addEventListener('click', () => callbacks.onRetry());
+        root.querySelector('#btn-hub-res')?.addEventListener('click', () => callbacks.onReturnMenu());
+        root.querySelector('#btn-share-res')?.addEventListener('click', (e) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          if (navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(shareText).then(() => {
+              btn.textContent = 'COPIED!';
+            });
+          } else {
+            btn.textContent = 'COPIED!';
+          }
+        });
+        return;
+      }
+
+      const hasNext = !(state.crossingId === 'cloud' && state.stage >= 3);
       const nextLabel = state.stage < 3 ? `STAGE ${state.stage + 1}` : 'NEXT CROSSING';
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="results">
@@ -701,6 +755,10 @@ export function createScreenController(
   return {
     getScreen: () => screen,
     setScreen,
+    setRunSummary: (summary) => {
+      runSummary = summary;
+      lastRenderedKey = '';
+    },
     openSettingsFrom,
     closeSettings,
     openHowToFrom,

@@ -40,6 +40,8 @@ interface StoneVisual {
   foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   baseY: number;
   dipOffset: number;
+  revealPop: number;
+  wasMistVeiled: boolean;
   lastGlyphKey: string;
 }
 
@@ -403,9 +405,21 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   let camY = 9.5;
   let camZ = -7.5;
 
-  const clearGroup = (g: THREE.Group): void => {
+  const sharedParticleGeo = new THREE.DodecahedronGeometry(0.13, 0);
+  const sharedSkyParticleGeo = new THREE.DodecahedronGeometry(0.22, 0);
+
+  const clearGroup = (g: THREE.Group, disposeChildren = false): void => {
     while (g.children.length > 0) {
-      g.remove(g.children[0]);
+      const child = g.children[0];
+      g.remove(child);
+      if (disposeChildren) {
+        child.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh && mesh.geometry) {
+            mesh.geometry.dispose();
+          }
+        });
+      }
     }
   };
 
@@ -707,6 +721,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       foamRing,
       baseY: node.y,
       dipOffset: 0,
+      revealPop: 0,
+      wasMistVeiled: node.type === 'mist',
       lastGlyphKey: '',
     };
   };
@@ -742,7 +758,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   const syncCrossing = (graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex = 0): void => {
     currentCrossingId = crossingId;
     currentPbStoneIndex = pbStoneIndex;
-    clearGroup(stonesGroup);
+    for (const sv of stoneVisuals.values()) {
+      sv.glyphMesh.material.dispose();
+      sv.foamRing?.material.dispose();
+    }
+    clearGroup(stonesGroup, true);
     stoneVisuals.clear();
     syncedStoneCount = graph.stones.length;
 
@@ -770,7 +790,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     spawnRing(x, y, z, color, isSky ? 3.2 : 2.6, 0.65);
     const count = isSky ? 12 : 16;
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
-    const geo = new THREE.DodecahedronGeometry(isSky ? 0.22 : 0.12, 0);
+    const geo = isSky ? sharedSkyParticleGeo : sharedParticleGeo;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const spd = 1.4 + Math.random() * 2.2;
@@ -794,12 +814,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     spawnRing(x, y + 0.16, z, 0x27c4d4, 2.2, 0.55);
 
     const colors = [0xffd166, 0xff9eb5, 0xfff8ef, 0x27c4d4, 0xff7b54];
-    const geo = new THREE.DodecahedronGeometry(0.13, 0);
     for (let i = 0; i < 42; i++) {
       const ang = (i / 42) * Math.PI * 2 + Math.random() * 0.4;
       const spd = 1.6 + Math.random() * 4.2;
       const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length] });
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Mesh(sharedParticleGeo, mat);
       m.position.set(x, y + 0.25, z);
       vfxGroup.add(m);
       particles.push({
@@ -834,10 +853,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       syncedStoneCount = state.graph.stones.length;
     }
 
-    // Endless / Daily altitude sky/cloud blending
+    // Endless / Daily altitude sky/cloud blending + hide river water cleanly once high in Cloud Gorge
     if (currentCrossingId === 'endless' || currentCrossingId === 'daily') {
       const skyBlend = Math.min(1, Math.max(0, (state.playerY - 1.5) / 8.5));
       cloudGroup.visible = skyBlend > 0.25;
+      waterMesh.visible = skyBlend < 0.85;
+      reedInst.visible = skyBlend < 0.55;
       const zA = new THREE.Color(BIOME_PALETTES.ford.zenith);
       const zB = new THREE.Color(BIOME_PALETTES.cloud.zenith);
       const hA = new THREE.Color(BIOME_PALETTES.ford.horizon);
@@ -856,6 +877,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           spawnRing(sv.node.x, sv.node.y, sv.node.z, ev.isShortcut ? 0xffdd88 : 0xeafbff, 1.9, 0.45);
         }
       } else if (ev.type === 'ECHO_BOUNCE') {
+        runner.triggerEchoHop();
         const sv = stoneVisuals.get(ev.stoneId);
         if (sv) {
           sv.dipOffset = -0.16;
@@ -923,6 +945,20 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       const isCurrentStone = sv.node.id === state.currentStoneId;
       const isNextStone = activeNextIds.has(sv.node.id);
       const isMistVeiled = sv.node.type === 'mist' && !isNextStone && !isCurrentStone && sv.node.index > (state.stonesCrossed - 1);
+
+      // Mist reveal pop: crisp dispersing mist ring + glyph scale-pop the instant ? reveals!
+      if (sv.wasMistVeiled && !isMistVeiled) {
+        sv.wasMistVeiled = false;
+        sv.revealPop = 1.0;
+        spawnRing(sv.node.x, sv.node.y + 0.06, sv.node.z, 0xe2f1f8, 2.2, 0.42);
+      }
+      if (sv.revealPop > 0) {
+        sv.revealPop = Math.max(0, sv.revealPop - dt * 4.5);
+        const popScale = 1 + Math.sin(sv.revealPop * Math.PI) * 0.28;
+        sv.glyphMesh.scale.set(popScale, popScale, 1);
+      } else {
+        sv.glyphMesh.scale.set(1, 1, 1);
+      }
 
       const label = isMistVeiled ? '?' : getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
@@ -1009,12 +1045,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Update splash particles
+    // Update splash/celebration particles (dispose per-particle material on expiry)
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.age += dt;
       if (p.age >= p.maxAge) {
         vfxGroup.remove(p.mesh);
+        if (!Array.isArray(p.mesh.material)) {
+          p.mesh.material.dispose();
+        }
         particles.splice(i, 1);
       } else {
         p.vy -= 12 * dt;

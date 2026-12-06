@@ -155,9 +155,6 @@ export function createSaveStore(storage?: Storage): SaveStore {
     if (countDistinctCrossingsCleared(data.records) >= 2) {
       data.chaosKeysUnlocked = true;
     }
-    if (result.score >= 3000) {
-      data.twisterUnlocked = true;
-    }
     save(data);
     return data;
   };
@@ -172,7 +169,7 @@ export function createSaveStore(storage?: Storage): SaveStore {
     if (stones >= 30) {
       data.chaosKeysUnlocked = true;
     }
-    if (score >= 3000 || stones >= 25) {
+    if (stones >= 100) {
       data.twisterUnlocked = true;
     }
     save(data);
@@ -190,7 +187,7 @@ export function createSaveStore(storage?: Storage): SaveStore {
     if (stones >= 30) {
       data.chaosKeysUnlocked = true;
     }
-    if (score >= 3000 || stones >= 25) {
+    if (stones >= 100) {
       data.twisterUnlocked = true;
     }
     save(data);
