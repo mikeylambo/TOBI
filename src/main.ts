@@ -34,9 +34,11 @@ const parseCrossing = (v: string | null): CrossingId =>
 
 const freshEndlessSeed = (): number => Math.floor(Math.random() * 900_000_000) + 100_000;
 
-const resolveSeed = (crossingId: CrossingId, seedOverride?: number): number => {
+let activeDailyDateKey = getDailyDateKey();
+
+const resolveSeed = (crossingId: CrossingId, seedOverride?: number, dailyDateKey?: string): number => {
   if (seedOverride !== undefined) return seedOverride;
-  if (crossingId === 'daily') return getDailySeed();
+  if (crossingId === 'daily') return getDailySeed(dailyDateKey ?? activeDailyDateKey);
   if (crossingId === 'endless') return freshEndlessSeed();
   return CROSSING_CONFIGS[crossingId].defaultSeed;
 };
@@ -100,9 +102,9 @@ let engine = createGameEngine({
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
 renderer.setScarfPalette(saveData.selectedScarf);
 
-const getPbStoneFor = (crossingId: CrossingId, mode: GameMode): number => {
+const getPbStoneFor = (crossingId: CrossingId, mode: GameMode, dailyDateKey = activeDailyDateKey): number => {
   if (crossingId === 'endless') return saveData.endlessBest[mode]?.stones ?? 0;
-  if (crossingId === 'daily') return saveData.dailyBest[`${getDailyDateKey()}:${mode}`]?.stones ?? 0;
+  if (crossingId === 'daily') return saveData.dailyBest[`${dailyDateKey}:${mode}`]?.stones ?? 0;
   return 0;
 };
 
@@ -115,8 +117,12 @@ const startRun = (
   chaosKeys: boolean,
   seedOverride?: number
 ): void => {
-  const seed = resolveSeed(crossingId, seedOverride);
-  runStartPbStones = getPbStoneFor(crossingId, mode);
+  // Capture Daily challenge date and seed together atomically so midnight never splits a run
+  if (crossingId === 'daily') {
+    activeDailyDateKey = getDailyDateKey();
+  }
+  const seed = resolveSeed(crossingId, seedOverride, activeDailyDateKey);
+  runStartPbStones = getPbStoneFor(crossingId, mode, activeDailyDateKey);
   inputManager.setOptions({ chaosKeys });
   engine = createGameEngine({
     crossingId,
@@ -137,7 +143,7 @@ const startRun = (
 const advanceToNextStage = (): void => {
   const s = engine.getState();
   if (s.crossingId === 'endless' || s.crossingId === 'daily') {
-    startRun(s.mode, s.crossingId, 1, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
+    startRun(s.mode, s.crossingId, 1, s.chaosKeys);
     return;
   }
   if (s.stage < 3) {
@@ -148,20 +154,23 @@ const advanceToNextStage = (): void => {
   }
 };
 
+const pauseActiveRun = (): void => {
+  engine.setPaused(true);
+  audio.setSuspended(true);
+  inputManager.clearTouch();
+  screenController.setScreen('paused');
+  inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+};
+
 const screenController = createScreenController(uiRoot, {
   onStartRun: (mode, crossingId, stage, chaosKeys) => startRun(mode, crossingId, stage, chaosKeys),
   onRetry: () => {
     const s = engine.getState();
-    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
+    const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
+    startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
   },
   onNextStage: () => advanceToNextStage(),
-  onPause: () => {
-    engine.setPaused(true);
-    audio.setSuspended(true);
-    inputManager.clearTouch();
-    screenController.setScreen('paused');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
-  },
+  onPause: () => pauseActiveRun(),
   onResume: () => {
     engine.setPaused(false);
     audio.setSuspended(false);
@@ -201,11 +210,10 @@ if (params.get('menu') !== '1') {
 
 // YouTube Playables + Focus loss auto-pause + audio suspend (§20)
 const pauseFromHost = (): void => {
-  audio.setSuspended(true);
   if (screenController.getScreen() === 'playing') {
-    engine.setPaused(true);
-    screenController.setScreen('paused');
-    inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+    pauseActiveRun();
+  } else {
+    audio.setSuspended(true);
   }
 };
 const resumeFromHost = (): void => {
@@ -244,12 +252,11 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     }
   } else if (screen === 'playing') {
     if (frame.pausePressed || frame.controllerDisconnected) {
-      engine.setPaused(true);
-      screenController.setScreen('paused');
-      inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
+      pauseActiveRun();
     } else if (frame.retryPressed && engine.getState().playerState !== 'Cleared') {
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
+      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
     } else {
       events = engine.step(frame);
       audio.handleEvents(events, engine.getState());
@@ -286,7 +293,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
             );
           } else if (stNow.crossingId === 'daily') {
             saveData = saveStore.recordDailyScore(
-              getDailyDateKey(),
+              activeDailyDateKey,
               stNow.mode,
               stNow.stonesCrossed,
               stNow.score
@@ -327,6 +334,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           milestones: stAfter.milestonesCleared,
           score: stAfter.score,
           maxFlow: stAfter.maxFlow,
+          dailyDateKey: stAfter.crossingId === 'daily' ? activeDailyDateKey : undefined,
           completedGoalLabels: newlyDone.map((g) => g.label),
         });
         yt.sendScore(stAfter.score);
@@ -352,12 +360,14 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     } else if (frame.retryPressed) {
       screenController.clearDisconnectBanner();
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
+      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
     }
   } else if (screen === 'results') {
     if (frame.retryPressed) {
       const s = engine.getState();
-      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, s.crossingId === 'endless' ? undefined : s.seed);
+      const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;
+      startRun(s.mode, s.crossingId, s.stage, s.chaosKeys, keepSeed);
     } else if (frame.confirmPressed) {
       advanceToNextStage();
     }
