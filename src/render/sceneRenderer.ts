@@ -396,8 +396,13 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     roughness: 0.78,
   });
   const mountainMat = new THREE.MeshStandardMaterial({
-    color: 0x5f8596,
+    color: 0x5c8090,
     roughness: 0.95,
+    flatShading: true,
+  });
+  const mountainFarMat = new THREE.MeshStandardMaterial({
+    color: 0x8aa8b8,
+    roughness: 0.98,
     flatShading: true,
   });
   const cliffRockMat = new THREE.MeshStandardMaterial({
@@ -734,14 +739,34 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
   skyIslandsGroup.visible = false;
   scene.add(skyIslandsGroup);
 
-  // Parallax distant mountain range (follows playerZ so horizon never disappears in Endless!)
+  // Layered painterly distant mountain ridges (near dark-teal hills + far hazy peaks)
   const mountainRangeGroup = new THREE.Group();
-  for (let m = -3; m <= 3; m++) {
-    const peak = new THREE.Mesh(
-      new THREE.ConeGeometry(10 + Math.abs(m) * 2.4, 15 + (3 - Math.abs(m)) * 4.2, 6),
-      mountainMat
-    );
-    peak.position.set(m * 13.5, 4.4, 0);
+  const nearRidgeSpecs = [
+    { x: -34, r: 16, h: 16, sx: 1.5, sz: 0.9, rot: 0.4, z: -6 },
+    { x: -16, r: 14, h: 19, sx: 1.35, sz: 0.85, rot: 1.1, z: -2 },
+    { x: 4, r: 13, h: 14, sx: 1.6, sz: 0.95, rot: 2.2, z: -4 },
+    { x: 22, r: 15, h: 20, sx: 1.3, sz: 0.85, rot: 0.8, z: -1 },
+    { x: 39, r: 17, h: 17, sx: 1.45, sz: 0.9, rot: 1.7, z: -5 },
+  ];
+  for (const s of nearRidgeSpecs) {
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(s.r, s.h, 5), mountainMat);
+    peak.scale.set(s.sx, 1, s.sz);
+    peak.rotation.y = s.rot;
+    peak.position.set(s.x, s.h * 0.34, s.z);
+    mountainRangeGroup.add(peak);
+  }
+  const farRidgeSpecs = [
+    { x: -42, r: 22, h: 28, sx: 1.6, sz: 1.0, rot: 0.9, z: 14 },
+    { x: -20, r: 20, h: 34, sx: 1.4, sz: 1.0, rot: 2.1, z: 18 },
+    { x: 2, r: 24, h: 38, sx: 1.5, sz: 1.1, rot: 0.3, z: 22 },
+    { x: 25, r: 21, h: 32, sx: 1.45, sz: 1.0, rot: 1.5, z: 16 },
+    { x: 46, r: 23, h: 26, sx: 1.55, sz: 1.0, rot: 2.6, z: 14 },
+  ];
+  for (const s of farRidgeSpecs) {
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(s.r, s.h, 6), mountainFarMat);
+    peak.scale.set(s.sx, 1, s.sz);
+    peak.rotation.y = s.rot;
+    peak.position.set(s.x, s.h * 0.36, s.z);
     mountainRangeGroup.add(peak);
   }
   scene.add(mountainRangeGroup);
@@ -1120,9 +1145,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       skyMat.uniforms.uZenithColor.value.copy(zA.lerp(zB, skyBlend));
       skyMat.uniforms.uHorizonColor.value.copy(hA.lerp(hB, skyBlend));
       if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyMat.uniforms.uHorizonColor.value);
-      const mA = new THREE.Color(0x5f8596);
+      const mA = new THREE.Color(0x5c8090);
       const mB = new THREE.Color(0x7c5e82);
       mountainMat.color.copy(mA.lerp(mB, skyBlend));
+      const fA = new THREE.Color(0x8aa8b8);
+      const fB = new THREE.Color(0xb88b9c);
+      mountainFarMat.color.copy(fA.lerp(fB, skyBlend));
     }
 
     // Process sim events for VFX & shake
