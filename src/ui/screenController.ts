@@ -83,6 +83,7 @@ export function createScreenController(
   let lastRenderedKey = '';
   let calloutText = '';
   let calloutTimer = 0;
+  let postSplashTip = '';
   let disconnectBanner = false;
 
   const setScreen = (next: ScreenName): void => {
@@ -132,12 +133,17 @@ export function createScreenController(
               Keyboard (<strong>A S D F</strong> + <strong>J K L ;</strong>) · Gamepad · Mobile Touch
             </p>
             <div class="tobi-row" style="margin:4px 0 0;">
-              <button class="tobi-btn primary-glow" id="btn-enter">PLAY</button>
+              <button class="tobi-btn primary-glow" id="btn-quick-play">PLAY NOW</button>
+              <button class="tobi-btn secondary" id="btn-enter">CROSSINGS</button>
               <button class="tobi-btn secondary" id="btn-title-settings">SETTINGS</button>
             </div>
           </div>
         </div>
       `;
+      root.querySelector('#btn-quick-play')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        callbacks.onStartRun(selectedMode, selectedCrossing, selectedChaos);
+      });
       root.querySelector('#btn-enter')?.addEventListener('click', () => {
         callbacks.onUserGesture();
         setScreen('hub');
@@ -388,12 +394,22 @@ export function createScreenController(
       if (ev.type === 'COMPOSED_SAVE') {
         calloutText = 'COMPOSED!';
         calloutTimer = 0.75;
-      } else if (ev.type === 'LAND' && ev.isShortcut) {
-        calloutText = 'SHORTCUT!';
-        calloutTimer = 0.75;
-      } else if (ev.type === 'LAND' && ev.flowMultiplier === 4) {
-        calloutText = 'FLOW ×4!';
-        calloutTimer = 0.65;
+        postSplashTip = '';
+      } else if (ev.type === 'LAND') {
+        postSplashTip = '';
+        if (ev.isShortcut) {
+          calloutText = 'SHORTCUT!';
+          calloutTimer = 0.75;
+        } else if (ev.flowMultiplier === 4) {
+          calloutText = 'FLOW ×4!';
+          calloutTimer = 0.65;
+        }
+      } else if (ev.type === 'SPLASH' && !save.onboarding.recoveredWobble) {
+        if (ev.reason === 'mash') {
+          postSplashTip = 'Panic-mashing sinks you — on a wobble, pause a beat and press the next glyph cleanly.';
+        } else if (ev.reason === 'wobble_timeout') {
+          postSplashTip = 'You can save a wobble! Press the next stone’s glyph cleanly before you slip.';
+        }
       } else if (ev.type === 'VICTORY_LAND') {
         calloutText = ev.dryshod ? 'DRYSHOD!!' : 'CROSSED!!';
         calloutTimer = 1.2;
@@ -421,11 +437,13 @@ export function createScreenController(
         ? `${state.stonesCrossed} STONES`
         : `${state.stonesCrossed} / ${totalMain}`;
 
-    // Diegetic retiring onboarding micro-tip (§22)
+    // Diegetic retiring onboarding micro-tip (§22) + post-splash composure lesson when player has time to read
     let tip = '';
     if (state.twisterResumeHoldRequired && state.currentStoneId !== null) {
       const cur = state.graph.stones.find((s) => s.id === state.currentStoneId);
       if (cur) tip = `Hold [${getGlyph(cur.slot)}] to resume`;
+    } else if (postSplashTip && (state.playerState === 'Falling' || state.playerState === 'BankIdle')) {
+      tip = postSplashTip;
     } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble) {
       const cur = state.currentStoneId !== null ? state.graph.stones.find((s) => s.id === state.currentStoneId) : null;
       const next = cur && cur.nextIds.length > 0 ? state.graph.stones.find((s) => s.id === cur.nextIds[0]) : null;
