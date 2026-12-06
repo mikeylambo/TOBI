@@ -74,12 +74,12 @@ export function getGlyphTexture(label: string, accent: GlyphAccent): THREE.Canva
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const fontSize = label.length > 1 ? 80 : 112;
-    ctx.font = `800 ${fontSize}px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = `800 ${fontSize}px "Outfit", -apple-system, system-ui, sans-serif`;
     ctx.fillText(label, cx, accent === 'echo' ? cy - 8 : cy + 3);
 
     if (accent === 'echo') {
       ctx.fillStyle = '#7c3aed';
-      ctx.font = `800 34px "JetBrains Mono", sans-serif`;
+      ctx.font = `800 34px "Outfit", -apple-system, system-ui, sans-serif`;
       ctx.fillText('×2', cx, cy + 56);
     }
   }

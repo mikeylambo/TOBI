@@ -413,9 +413,21 @@ export function createGameEngine(config: EngineConfig): GameEngine {
         const landedGrounded = landOnStone(target, events);
         if (landedGrounded && state.bufferedSlot !== null) {
           const nexts = getNextStones();
-          const match = nexts.find((s) => s.slot === state.bufferedSlot);
-          if (match) {
-            attemptStepTo(match, false, events);
+          const chordNext = nexts.find(
+            (s) =>
+              s.type === 'chord' &&
+              s.chordSlot &&
+              (s.slot === state.bufferedSlot || s.chordSlot === state.bufferedSlot)
+          );
+          if (chordNext) {
+            state.chordHalfSlot = state.bufferedSlot;
+            state.chordTimer = 0.16;
+            events.push({ type: 'CHORD_PRIME', stoneId: chordNext.id, slot: state.bufferedSlot });
+          } else {
+            const match = nexts.find((s) => s.type !== 'chord' && s.slot === state.bufferedSlot);
+            if (match) {
+              attemptStepTo(match, false, events);
+            }
           }
           state.bufferedSlot = null;
           state.bufferedFrames = 0;

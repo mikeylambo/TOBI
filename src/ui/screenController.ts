@@ -257,7 +257,7 @@ export function createScreenController(
           cid === 'endless'
             ? endRec && endRec.stones > 0
               ? `<div class="tobi-crossing-stat">Personal Best <strong>${endRec.stones} stones</strong></div>`
-              : `<div class="tobi-crossing-stat">Fresh river every run</div>`
+              : `<div class="tobi-crossing-stat">Endlessly Fresh River</div>`
             : dailyRec && dailyRec.stones > 0
               ? `<div class="tobi-crossing-stat">Today’s Best <strong>${dailyRec.stones} stones</strong></div>`
               : `<div class="tobi-crossing-stat">Shared daily seed · ${todayKey.slice(5)}</div>`;
