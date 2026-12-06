@@ -837,12 +837,6 @@ export function createGameEngine(config: EngineConfig): GameEngine {
   const step = (input: InputFrame): SimEvent[] => {
     const events: SimEvent[] = [];
 
-    if (input.retryPressed && state.playerState !== 'Cleared') {
-      reset();
-      events.push({ type: 'RESET' });
-      return events;
-    }
-
     if (state.paused) return events;
 
     if (state.playerState === 'Falling') {
