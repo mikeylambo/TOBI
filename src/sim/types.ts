@@ -57,6 +57,8 @@ export interface CrossingGraph {
   finishY: number;
 }
 
+export type MenuNavDir = 'up' | 'down' | 'left' | 'right';
+
 export interface InputFrame {
   justPressed: LogicalSlot[];
   held: LogicalSlot[];
@@ -64,6 +66,8 @@ export interface InputFrame {
   pausePressed: boolean;
   retryPressed: boolean;
   confirmPressed: boolean;
+  backPressed?: boolean;
+  menuNav?: MenuNavDir | null;
   activeDevice: InputDevice;
   gamepadBrand: GamepadBrand;
   controllerDisconnected: boolean;

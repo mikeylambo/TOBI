@@ -4,6 +4,7 @@ import type {
   InputDevice,
   InputFrame,
   LogicalSlot,
+  MenuNavDir,
   StandardSlot,
 } from '../sim/types';
 
@@ -101,6 +102,8 @@ export function createInputManager(options: InputManagerOptions): InputManager {
   let gpPrevPause = false;
   let gpPrevRetry = false;
   let gpPrevConfirm = false;
+  let gpPrevBack = false;
+  let gpPrevNav: MenuNavDir | null = null;
   let ltLatched = false;
 
   const handleKeyDown = (code: string): void => {
@@ -167,6 +170,8 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     let pausePressed = false;
     let retryPressed = false;
     let confirmPressed = false;
+    let backPressed = false;
+    let menuNav: MenuNavDir | null = null;
     let controllerDisconnected = false;
 
     // 1. Keyboard slots
@@ -184,6 +189,10 @@ export function createInputManager(options: InputManagerOptions): InputManager {
       if (code === 'Escape') pausePressed = true;
       if (code === 'KeyR' && !chaosKeys) retryPressed = true;
       if (code === 'Enter' || code === 'Space') confirmPressed = true;
+      if (code === 'ArrowUp') menuNav = 'up';
+      else if (code === 'ArrowDown') menuNav = 'down';
+      else if (code === 'ArrowLeft') menuNav = 'left';
+      else if (code === 'ArrowRight') menuNav = 'right';
     }
     kbPendingDown.clear();
     for (const prev of kbPrevHeldCodes) {
@@ -269,17 +278,36 @@ export function createInputManager(options: InputManagerOptions): InputManager {
       const gpPause = isDown(9);
       const gpRetry = isDown(8);
       const gpConfirm = isDown(0);
+      const gpBack = isDown(1); // Circle (PS) / B (Xbox) — Back only
       if (gpPause && !gpPrevPause) pausePressed = true;
       if (gpRetry && !gpPrevRetry) retryPressed = true;
       if (gpConfirm && !gpPrevConfirm) confirmPressed = true;
+      if (gpBack && !gpPrevBack) backPressed = true;
       gpPrevPause = gpPause;
       gpPrevRetry = gpRetry;
       gpPrevConfirm = gpConfirm;
+      gpPrevBack = gpBack;
+
+      // D-Pad + Left Stick menu navigation (rising edge so each tap moves once)
+      const axX = pad.axes[0] ?? 0;
+      const axY = pad.axes[1] ?? 0;
+      let curNav: MenuNavDir | null = null;
+      if (isDown(12) || axY < -0.55) curNav = 'up';
+      else if (isDown(13) || axY > 0.55) curNav = 'down';
+      else if (isDown(14) || axX < -0.55) curNav = 'left';
+      else if (isDown(15) || axX > 0.55) curNav = 'right';
+      if (curNav && curNav !== gpPrevNav) {
+        menuNav = curNav;
+        activeDevice = 'gamepad';
+      }
+      gpPrevNav = curNav;
     } else {
       ltLatched = false;
       gpPrevPause = false;
       gpPrevRetry = false;
       gpPrevConfirm = false;
+      gpPrevBack = false;
+      gpPrevNav = null;
     }
 
     gpPrevHeldSlots.clear();
@@ -289,6 +317,8 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     if (menuGuardFrames > 0) {
       menuGuardFrames -= 1;
       confirmPressed = false;
+      backPressed = false;
+      menuNav = null;
     }
 
     return {
@@ -298,6 +328,8 @@ export function createInputManager(options: InputManagerOptions): InputManager {
       pausePressed,
       retryPressed,
       confirmPressed,
+      backPressed,
+      menuNav,
       activeDevice: chaosKeys ? 'keyboard' : activeDevice,
       gamepadBrand,
       controllerDisconnected,

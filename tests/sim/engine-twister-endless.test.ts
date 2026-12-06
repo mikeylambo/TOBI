@@ -265,18 +265,15 @@ describe('GameEngine — Twister & Endless modes', () => {
     expect(swept).toBe(true);
   });
 
-  it('resets flow4Streak when Flow decays from ×4 due to idling', () => {
+  it('ignites Spirit Surge after 15 consecutive clean stones and resets streak progress on wobble', () => {
     const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 123456, chaosKeys: false });
-    // Build up to Flow ×4 with a positive flow4Streak on a stable stone
-    let safety = 0;
-    while (safety < 3000) {
-      safety++;
+
+    const stepClean = () => {
       const s = engine.getState();
       if (s.playerState === 'BankIdle') {
         engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
       } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
         const cur = getStone(engine, s.currentStoneId);
-        if (s.flowMultiplier === 4 && s.flow4Streak >= 2 && cur.type === 'stable') break;
         const next = getStone(engine, cur.nextIds[0]);
         if (next.type === 'chord' && next.chordSlot) {
           engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
@@ -286,49 +283,37 @@ describe('GameEngine — Twister & Endless modes', () => {
       } else {
         engine.step(makeInput());
       }
+    };
+
+    // Build a clean streak of 6 stones without triggering Surge yet
+    let safety = 0;
+    while (engine.getState().cleanStreak < 6 && safety < 2000) {
+      safety++;
+      stepClean();
     }
-
-    expect(engine.getState().flowMultiplier).toBe(4);
-    expect(engine.getState().flow4Streak).toBeGreaterThanOrEqual(2);
-
-    // Wait past FLOW_DECAY_IDLE (1.2s = 72 frames)
-    for (let i = 0; i < 80; i++) {
+    while (engine.getState().playerState !== 'Grounded' && safety < 2200) {
+      safety++;
       engine.step(makeInput());
     }
-    expect(engine.getState().flowMultiplier).toBe(3);
-    expect(engine.getState().flow4Streak).toBe(0);
+    expect(engine.getState().cleanStreak).toBe(6);
     expect(engine.getState().surgeActive).toBe(false);
 
-    // Rebuild back to Flow ×4 and cross 6 stones at ×4: earlier ×4 steps must NOT count toward Surge (needs 10 consecutive)
-    let x4StepsAfterRecovery = 0;
-    let guard = 0;
-    while (x4StepsAfterRecovery < 6 && guard < 1500) {
-      guard++;
-      const s = engine.getState();
-      if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
-        const cur = getStone(engine, s.currentStoneId);
-        const next = getStone(engine, cur.nextIds[0]);
-        const prevStones = s.stonesCrossed;
-        if (next.type === 'chord' && next.chordSlot) {
-          engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
-        } else {
-          engine.step(makeInput({ justPressed: [next.slot] }));
-        }
-        // Wait for landing
-        for (let f = 0; f < 20 && engine.getState().playerState === 'Airborne'; f++) {
-          engine.step(makeInput());
-        }
-        const after = engine.getState();
-        if (after.stonesCrossed > prevStones && after.flowMultiplier === 4) {
-          x4StepsAfterRecovery++;
-        }
-      } else {
-        engine.step(makeInput());
-      }
+    // Trigger a wobble and recover -> cleanStreak and Surge progress must reset to 0
+    const cur = getStone(engine, engine.getState().currentStoneId!);
+    const next = getStone(engine, cur.nextIds[0]);
+    const wrong = ALL_STANDARD_SLOTS.find((k) => k !== next.slot && k !== next.chordSlot)!;
+    engine.step(makeInput({ justPressed: [wrong] }));
+    expect(engine.getState().playerState).toBe('Wobbling');
+    expect(engine.getState().cleanStreak).toBe(0);
+    expect(engine.getState().flow4Streak).toBe(0);
+
+    // Recover cleanly, then cross 15 consecutive clean stones -> Spirit Surge ignites
+    engine.step(makeInput({ justPressed: [next.slot] }));
+    while (!engine.getState().triggeredSurge && safety < 5000) {
+      safety++;
+      stepClean();
     }
-    expect(engine.getState().flowMultiplier).toBe(4);
-    expect(engine.getState().flow4Streak).toBe(6);
-    expect(engine.getState().surgeActive).toBe(false);
-    expect(engine.getState().triggeredSurge).toBe(false);
+    expect(engine.getState().triggeredSurge).toBe(true);
+    expect(engine.getState().surgeActive).toBe(true);
   });
 });

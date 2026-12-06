@@ -200,6 +200,16 @@
   animation: tobiFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.tobi-card.no-enter {
+  animation: none;
+}
+
+.tobi-gp-focus {
+  outline: 3px solid var(--accent-jade) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(19, 122, 140, 0.22);
+}
+
 .tobi-mode-desc {
   font-size: 13px;
   font-weight: 500;
