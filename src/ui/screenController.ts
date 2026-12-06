@@ -88,6 +88,11 @@ const BIOME_ACCENTS: Record<CrossingId, string> = {
   cloud: '#e06238',
 };
 
+const ICON_PAUSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.6" height="11" rx="1.4"/><rect x="9.4" y="2.5" width="3.6" height="11" rx="1.4"/></svg>`;
+const ICON_LOCK_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.8"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`;
+const ICON_TROPHY_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5h7v4a3.5 3.5 0 0 1-7 0v-4Z"/><path d="M4.5 4H2.5a1.5 1.5 0 0 0 0 3h2M11.5 4h2a1.5 1.5 0 0 1 0 3h-2M8 10v3M5.5 13.5h5"/></svg>`;
+const ICON_TORII_SVG = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="#d94832" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 5.5h15M4 9h12M6.5 5.5V17M13.5 5.5V17"/></svg>`;
+
 const WORDMARK_EMBLEM_SVG = `
   <svg width="44" height="44" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <ellipse cx="22" cy="46" rx="15" ry="9" fill="#F2EDE2" stroke="#137A8C" stroke-width="3.5"/>
@@ -226,7 +231,7 @@ export function createScreenController(
       const modeBtns = (['flow', 'stride', 'twister'] as GameMode[])
         .map((m) => {
           if (m === 'twister' && !save.twisterUnlocked) {
-            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 100 stones in Endless or Daily to unlock">🔒 Twister (100)</button>`;
+            return `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 100 stones in Endless or Daily to unlock">${ICON_LOCK_SVG} Twister (100)</button>`;
           }
           return `<button class="tobi-btn ${selectedMode === m ? 'active' : 'secondary'}" data-mode="${m}">${MODE_LABELS[m].title}</button>`;
         })
@@ -288,7 +293,7 @@ export function createScreenController(
             ${chaosBtn}
             <div class="tobi-row" style="margin-top:12px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
-              ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">🏆 BOARD</button>` : ''}
+              ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
@@ -483,7 +488,7 @@ export function createScreenController(
                 <span class="tobi-tagline" style="margin:0;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</span>
               </div>
               <h2 class="tobi-res-heading ${isNewBest ? 'pb-shimmer' : ''}">
-                ${isNewBest ? '★ NEW PERSONAL BEST! ★' : 'RUN COMPLETE'}
+                ${isNewBest ? 'NEW PERSONAL BEST' : 'RUN COMPLETE'}
               </h2>
               <div class="tobi-res-stats">
                 <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:0">
@@ -491,7 +496,7 @@ export function createScreenController(
                   <div class="tobi-stat-lbl">STONES</div>
                 </div>
                 <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:1">
-                  <div class="tobi-stat-val">⛩️ ×${milestones}</div>
+                  <div class="tobi-stat-val" style="display:inline-flex;align-items:center;gap:4px;">${ICON_TORII_SVG}<span>×${milestones}</span></div>
                   <div class="tobi-stat-lbl">TORII GATES</div>
                 </div>
                 <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:2">
@@ -953,15 +958,13 @@ export function createScreenController(
       root.innerHTML = `
         <div class="tobi-hud" data-screen="playing">
           <div class="tobi-hud-top">
-            <div class="tobi-pill" id="hud-mode"></div>
-            <div class="tobi-pill tobi-progress-wrap">
-              <span id="hud-progress-label"></span>
-              <div class="tobi-progress-track" id="hud-progress-track"><div class="tobi-progress-fill" id="hud-progress-fill"></div></div>
-              <span id="hud-time"></span>
+            <div class="tobi-pill tobi-hud-counter">
+              <span><span class="tobi-hud-stones" id="hud-stones">0</span><span class="tobi-hud-stones-lbl" id="hud-stones-lbl">STONES</span></span>
+              <span class="tobi-hud-score" id="hud-score">0</span>
             </div>
             <div class="tobi-hud-right">
               <div class="tobi-pill tobi-flow-badge" id="hud-flow" style="display:none;"></div>
-              <button class="tobi-pause-btn" id="hud-pause-btn" aria-label="Pause">⏸</button>
+              <button class="tobi-pause-btn" id="hud-pause-btn" aria-label="Pause">${ICON_PAUSE_SVG}</button>
             </div>
           </div>
           <div class="tobi-callout" id="hud-callout" style="opacity:0;"></div>
@@ -1018,25 +1021,19 @@ export function createScreenController(
       }
     }
 
-    const modeEl = root.querySelector<HTMLElement>('#hud-mode');
-    if (modeEl) modeEl.textContent = `${MODE_LABELS[state.mode].title.toUpperCase()} · ${deviceLabel}`;
+    const stonesEl = root.querySelector<HTMLElement>('#hud-stones');
+    if (stonesEl) stonesEl.textContent = isEndless ? String(state.stonesCrossed) : `${state.stonesCrossed}/${totalMain}`;
 
-    const progLabelEl = root.querySelector<HTMLElement>('#hud-progress-label');
-    if (progLabelEl) progLabelEl.textContent = progressLabel;
+    const stonesLblEl = root.querySelector<HTMLElement>('#hud-stones-lbl');
+    if (stonesLblEl) stonesLblEl.textContent = state.crossingId === 'daily' ? 'DAILY' : 'STONES';
 
-    const trackEl = root.querySelector<HTMLElement>('#hud-progress-track');
-    if (trackEl) trackEl.style.display = isEndless ? 'none' : 'block';
-
-    const fillEl = root.querySelector<HTMLElement>('#hud-progress-fill');
-    if (fillEl) fillEl.style.width = `${pct}%`;
-
-    const timeEl = root.querySelector<HTMLElement>('#hud-time');
-    if (timeEl) timeEl.textContent = `${state.elapsedTime.toFixed(1)}s`;
+    const scoreEl = root.querySelector<HTMLElement>('#hud-score');
+    if (scoreEl) scoreEl.textContent = state.score.toLocaleString();
 
     const flowEl = root.querySelector<HTMLElement>('#hud-flow');
     if (flowEl) {
       flowEl.style.display = state.flowMultiplier >= 2 ? 'block' : 'none';
-      flowEl.textContent = `FLOW ×${state.flowMultiplier}`;
+      flowEl.textContent = `×${state.flowMultiplier}`;
     }
 
     const calloutEl = root.querySelector<HTMLElement>('#hud-callout');

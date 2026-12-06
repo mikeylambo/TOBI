@@ -1,15 +1,15 @@
 :root {
-  --font-display: 'Unbounded', system-ui, sans-serif;
+  --font-display: 'Shippori Mincho', Georgia, serif;
   --font-ui: 'Outfit', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Space Mono', ui-monospace, monospace;
-  --stone-glass: rgba(250, 247, 240, 0.88);
-  --stone-glass-strong: rgba(252, 249, 243, 0.94);
-  --stone-ink: #141920;
-  --stone-muted: #525d68;
+  --font-num: 'Outfit', system-ui, -apple-system, sans-serif;
+  --stone-glass: rgba(248, 243, 232, 0.92);
+  --stone-glass-strong: rgba(250, 246, 237, 0.97);
+  --stone-ink: #161b22;
+  --stone-muted: #57606a;
   --accent-jade: #137a8c;
-  --accent-coral: #e06238;
-  --accent-gold: #e59326;
-  --shadow-elevated: 0 24px 60px rgba(8, 22, 28, 0.28), 0 2px 10px rgba(8, 22, 28, 0.12);
+  --accent-coral: #d95732;
+  --accent-gold: #d98a1e;
+  --shadow-elevated: 0 20px 50px rgba(8, 20, 26, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 @keyframes tobiFadeUp {
@@ -146,13 +146,13 @@
   align-items: center;
   gap: 12px;
   background: var(--stone-glass);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1.5px solid rgba(255, 255, 255, 0.65);
-  border-radius: 28px;
-  padding: 20px 28px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(22, 27, 34, 0.14);
+  border-radius: 18px;
+  padding: 16px 22px;
   box-shadow: var(--shadow-elevated);
-  max-width: 480px;
+  max-width: 460px;
   width: 100%;
   animation: tobiFadeUp 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -184,13 +184,13 @@
 
 .tobi-card {
   background: var(--stone-glass-strong);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1.5px solid rgba(255, 255, 255, 0.72);
-  border-radius: 24px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(22, 27, 34, 0.16);
+  border-radius: 16px;
   box-shadow: var(--shadow-elevated);
   padding: 20px 26px;
-  max-width: 620px;
+  max-width: 600px;
   width: 100%;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
@@ -369,12 +369,15 @@
 }
 
 .tobi-badge {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
   font-weight: 800;
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: 3px 9px;
+  border-radius: 8px;
   background: var(--accent-gold);
   color: #fff;
 }
@@ -384,28 +387,58 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  padding: max(16px, env(safe-area-inset-top)) 20px 18px;
+  padding: max(14px, env(safe-area-inset-top)) 16px 16px;
 }
 
 .tobi-hud-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .tobi-pill {
   background: var(--stone-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1.5px solid rgba(255, 255, 255, 0.65);
-  border-radius: 999px;
-  padding: 7px 14px;
-  font-family: var(--font-mono);
-  font-size: 12px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(22, 27, 34, 0.14);
+  border-radius: 12px;
+  padding: 6px 12px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  box-shadow: 0 6px 18px rgba(10, 24, 30, 0.15);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(10, 24, 30, 0.12);
+}
+
+.tobi-hud-counter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tobi-hud-stones {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--stone-ink);
+}
+
+.tobi-hud-stones-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--stone-muted);
+  margin-left: 3px;
+}
+
+.tobi-hud-score {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-jade);
+  padding-left: 10px;
+  border-left: 1.5px solid rgba(22, 27, 34, 0.12);
 }
 
 .tobi-progress-wrap {
@@ -443,16 +476,19 @@
 .tobi-pause-btn {
   pointer-events: auto;
   cursor: pointer;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--stone-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1.5px solid rgba(255, 255, 255, 0.65);
-  border-radius: 999px;
-  padding: 7px 12px;
-  font-size: 13px;
-  font-weight: 800;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(22, 27, 34, 0.14);
+  border-radius: 12px;
+  padding: 0;
   color: var(--stone-ink);
-  box-shadow: 0 6px 18px rgba(10, 24, 30, 0.15);
+  box-shadow: 0 4px 14px rgba(10, 24, 30, 0.12);
   transition: transform 100ms ease-out;
 }
 
@@ -496,7 +532,8 @@
   bottom: 14px;
   background: rgba(12, 16, 20, 0.84);
   color: #a7f3d0;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   padding: 8px 10px;
   border-radius: 10px;
@@ -530,7 +567,8 @@
 }
 
 .tobi-lb-header {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.12em;
@@ -559,7 +597,8 @@
 }
 
 .tobi-lb-rank {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   width: 28px;
   color: var(--stone-muted);
 }
@@ -572,7 +611,8 @@
 }
 
 .tobi-lb-meta {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--stone-muted);
 }
@@ -599,7 +639,8 @@
   border-radius: 999px;
   border: 2px solid rgba(20, 25, 32, 0.18);
   background: #fff;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 800;
   text-transform: uppercase;
@@ -614,7 +655,8 @@
 .tobi-lb-posted {
   margin-top: 8px;
   text-align: center;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 800;
   color: var(--accent-jade);
@@ -675,7 +717,8 @@
 }
 
 .tobi-stat-val {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 19px;
   font-weight: 800;
   color: var(--stone-ink);
@@ -748,7 +791,8 @@
   background: rgba(250, 247, 240, 0.86);
   backdrop-filter: blur(8px);
   color: var(--stone-ink);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 20px;
   font-weight: 800;
   display: flex;
