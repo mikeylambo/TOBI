@@ -870,6 +870,12 @@ export function createScreenController(
           </div>
           <div><strong style="font-size:13px;">Chord Stone</strong><div style="font-size:12px;color:#57606a;">Tap both left and right symbols together to leap.</div></div>
         </div>
+        <div class="tobi-stone-row">
+          <div class="tobi-stone-icon">
+            <svg viewBox="0 0 48 48" width="40" height="40"><rect x="11" y="3" width="26" height="42" rx="6" fill="#f6f1e6" stroke="#d98a1e" stroke-width="2.5"/><circle cx="24" cy="12" r="4.5" fill="#137a8c"/><circle cx="24" cy="24" r="4.5" fill="#d95732"/><circle cx="24" cy="36" r="4.5" fill="#137a8c"/></svg>
+          </div>
+          <div><strong style="font-size:13px;">Bridge Stone (3-Beat)</strong><div style="font-size:12px;color:#57606a;">Sprint all 3 symbols in order across the long slab for +300.</div></div>
+        </div>
       `;
 
       root.innerHTML = `
@@ -991,6 +997,9 @@ export function createScreenController(
       } else if (ev.type === 'LANTERN_COLLECT') {
         calloutText = `LANTERN +${ev.bonus}!`;
         calloutTimer = 0.85;
+      } else if (ev.type === 'BRIDGE_STEP' && ev.stepIndex === 3) {
+        calloutText = 'BRIDGE +300!';
+        calloutTimer = 0.8;
       } else if (ev.type === 'SURGE_START') {
         calloutText = 'SPIRIT SURGE ×2!';
         calloutTimer = 1.1;
@@ -1057,7 +1066,11 @@ export function createScreenController(
     } else if (postSplashTip && (state.playerState === 'Falling' || state.playerState === 'BankIdle')) {
       tip = postSplashTip;
     } else if (state.playerState === 'Wobbling' && !save.onboarding.recoveredWobble && nextStone) {
-      if (nextStone.type === 'chord' && nextStone.chordSlot) {
+      if (curStone?.type === 'bridge' && curStone.sequenceSlots && state.bridgeProgress < 3) {
+        const needed = curStone.sequenceSlots[state.bridgeProgress];
+        tip = `Steady — ${verb.toLowerCase()} [${getGlyph(needed)}] cleanly to recover`;
+        pulseSlots.add(needed);
+      } else if (nextStone.type === 'chord' && nextStone.chordSlot) {
         tip = `Steady — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] + [${getGlyph(nextStone.chordSlot)}] together`;
         pulseSlots.add(nextStone.slot);
         pulseSlots.add(nextStone.chordSlot);

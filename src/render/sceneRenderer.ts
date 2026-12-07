@@ -41,6 +41,7 @@ interface StoneVisual {
   group: THREE.Group;
   glyphMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   glyphMesh2: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null;
+  glyphMesh3: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null;
   lanternOrb: THREE.Group | null;
   lanternCollected: boolean;
   foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
@@ -50,6 +51,7 @@ interface StoneVisual {
   wasMistVeiled: boolean;
   lastGlyphKey: string;
   lastGlyphKey2: string;
+  lastGlyphKey3: string;
 }
 
 interface ExpandingRing {
@@ -983,53 +985,76 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
             : stableMat;
 
     const isChord = node.type === 'chord' && Boolean(node.chordSlot);
+    const isBridge = node.type === 'bridge' && Boolean(node.sequenceSlots);
     const slabScaleX = isChord ? 1.52 : 1.0;
 
-    // Beveled top cap + sculpted stone body
-    const topCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(node.radius * 0.96, node.radius * 1.02, 0.08, segments),
-      mat
-    );
-    topCap.scale.x = slabScaleX;
-    topCap.position.y = -0.04;
-    topCap.castShadow = true;
-    topCap.receiveShadow = true;
-    group.add(topCap);
-
-    const baseMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(node.radius * 1.02, node.radius * 0.9, height - 0.08, segments),
-      mat
-    );
-    baseMesh.scale.x = slabScaleX;
-    baseMesh.position.y = -0.08 - (height - 0.08) * 0.5;
-    baseMesh.castShadow = true;
-    baseMesh.receiveShadow = true;
-    group.add(baseMesh);
-
-    // Dark wet-waterline collar (or glowing sky-rune underside on Cloud Crossing)
-    const wetCollar = new THREE.Mesh(
-      new THREE.CylinderGeometry(node.radius * 1.04, node.radius * 1.09, 0.13, segments),
-      currentCrossingId === 'cloud' || node.y > 4 ? lanternGlowMat : wetCollarMat
-    );
-    wetCollar.scale.x = slabScaleX;
-    wetCollar.position.y = -height + 0.05;
-    group.add(wetCollar);
-
-    // Subtle animated foam ring hugging river stones
     let foamRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
-    if (currentCrossingId !== 'cloud' && node.y < 2) {
-      const fGeo = new THREE.RingGeometry(node.radius * 1.04, node.radius * 1.24, 24);
-      fGeo.rotateX(-Math.PI / 2);
-      const fMat = new THREE.MeshBasicMaterial({
-        color: 0xeaf9fc,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-      });
-      foamRing = new THREE.Mesh(fGeo, fMat);
-      foamRing.scale.x = slabScaleX;
-      foamRing.position.y = -0.26;
-      group.add(foamRing);
+    if (isBridge) {
+      // Elongated 3-beat carved stone bridge slab with twin jade-gold trim rails
+      const slabBody = new THREE.Mesh(new THREE.BoxGeometry(1.48, height, 2.58), stableMat);
+      slabBody.position.y = -height * 0.5;
+      slabBody.castShadow = true;
+      slabBody.receiveShadow = true;
+      group.add(slabBody);
+
+      const slabCollar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.56, 0.13, 2.66),
+        currentCrossingId === 'cloud' || node.y > 4 ? lanternGlowMat : wetCollarMat
+      );
+      slabCollar.position.y = -height + 0.05;
+      group.add(slabCollar);
+
+      for (const rx of [-0.71, 0.71]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 2.5), shortcutRingMat);
+        rail.position.set(rx, 0.02, 0);
+        group.add(rail);
+      }
+    } else {
+      // Beveled top cap + sculpted stone body
+      const topCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(node.radius * 0.96, node.radius * 1.02, 0.08, segments),
+        mat
+      );
+      topCap.scale.x = slabScaleX;
+      topCap.position.y = -0.04;
+      topCap.castShadow = true;
+      topCap.receiveShadow = true;
+      group.add(topCap);
+
+      const baseMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(node.radius * 1.02, node.radius * 0.9, height - 0.08, segments),
+        mat
+      );
+      baseMesh.scale.x = slabScaleX;
+      baseMesh.position.y = -0.08 - (height - 0.08) * 0.5;
+      baseMesh.castShadow = true;
+      baseMesh.receiveShadow = true;
+      group.add(baseMesh);
+
+      // Dark wet-waterline collar (or glowing sky-rune underside on Cloud Crossing)
+      const wetCollar = new THREE.Mesh(
+        new THREE.CylinderGeometry(node.radius * 1.04, node.radius * 1.09, 0.13, segments),
+        currentCrossingId === 'cloud' || node.y > 4 ? lanternGlowMat : wetCollarMat
+      );
+      wetCollar.scale.x = slabScaleX;
+      wetCollar.position.y = -height + 0.05;
+      group.add(wetCollar);
+
+      // Subtle animated foam ring hugging river stones
+      if (currentCrossingId !== 'cloud' && node.y < 2) {
+        const fGeo = new THREE.RingGeometry(node.radius * 1.04, node.radius * 1.24, 24);
+        fGeo.rotateX(-Math.PI / 2);
+        const fMat = new THREE.MeshBasicMaterial({
+          color: 0xeaf9fc,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+        });
+        foamRing = new THREE.Mesh(fGeo, fMat);
+        foamRing.scale.x = slabScaleX;
+        foamRing.position.y = -0.26;
+        group.add(foamRing);
+      }
     }
 
     // Distinct shape tells per stone type (Design Law #2: Shape before color)
@@ -1123,7 +1148,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     }
 
     // Top glyph decal(s) — rotated +PI around Y so glyphs face right-side-up toward the camera
-    const glyphSize = isChord ? node.radius * 1.06 : node.radius * 1.48;
+    const glyphSize = isBridge ? 0.78 : isChord ? node.radius * 1.06 : node.radius * 1.48;
     const glyphGeo = new THREE.PlaneGeometry(glyphSize, glyphSize);
     glyphGeo.rotateX(-Math.PI / 2);
     glyphGeo.rotateY(Math.PI);
@@ -1133,10 +1158,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       depthWrite: false,
     });
     const glyphMesh = new THREE.Mesh(glyphGeo, glyphMat);
-    glyphMesh.position.set(isChord ? 0.42 : 0, 0.035, 0);
+    glyphMesh.position.set(isChord ? 0.42 : 0, 0.035, isBridge ? -0.82 : 0);
     group.add(glyphMesh);
 
     let glyphMesh2: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+    let glyphMesh3: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
     if (isChord) {
       const glyphGeo2 = new THREE.PlaneGeometry(glyphSize, glyphSize);
       glyphGeo2.rotateX(-Math.PI / 2);
@@ -1154,6 +1180,23 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.06), shortcutRingMat);
       bridge.position.set(0, 0.03, 0);
       group.add(bridge);
+    } else if (isBridge) {
+      const makeBridgeGlyph = (zPos: number) => {
+        const gGeo = new THREE.PlaneGeometry(glyphSize, glyphSize);
+        gGeo.rotateX(-Math.PI / 2);
+        gGeo.rotateY(Math.PI);
+        const gMat = new THREE.MeshBasicMaterial({
+          map: getGlyphTexture('?', 'neutral'),
+          transparent: true,
+          depthWrite: false,
+        });
+        const m = new THREE.Mesh(gGeo, gMat);
+        m.position.set(0, 0.035, zPos);
+        group.add(m);
+        return m;
+      };
+      glyphMesh2 = makeBridgeGlyph(0);
+      glyphMesh3 = makeBridgeGlyph(0.82);
     }
 
     stonesGroup.add(group);
@@ -1162,6 +1205,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       group,
       glyphMesh,
       glyphMesh2,
+      glyphMesh3,
       lanternOrb,
       lanternCollected: false,
       foamRing,
@@ -1171,6 +1215,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       wasMistVeiled: node.type === 'mist',
       lastGlyphKey: '',
       lastGlyphKey2: '',
+      lastGlyphKey3: '',
     };
   };
 
@@ -1228,6 +1273,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     for (const sv of stoneVisuals.values()) {
       sv.glyphMesh.material.dispose();
       sv.glyphMesh2?.material.dispose();
+      sv.glyphMesh3?.material.dispose();
       sv.foamRing?.material.dispose();
     }
     for (const mg of milestoneGates) {
@@ -1428,6 +1474,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       } else if (ev.type === 'CHORD_PRIME') {
         const sv = stoneVisuals.get(ev.stoneId);
         if (sv) spawnRing(sv.node.x, sv.node.y + 0.04, sv.node.z, 0xffd166, 2.1, 0.35);
+      } else if (ev.type === 'BRIDGE_STEP') {
+        spawnRing(
+          ev.x,
+          ev.y + 0.04,
+          ev.z,
+          ev.stepIndex === 3 ? 0xffd166 : 0x5eead4,
+          ev.stepIndex === 3 ? 2.5 : 1.7,
+          0.38
+        );
       } else if (ev.type === 'LANTERN_COLLECT') {
         const sv = stoneVisuals.get(ev.stoneId);
         if (sv) {
@@ -1534,7 +1589,41 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
       const label = isMistVeiled ? '?' : getGlyph(sv.node.slot);
       let accent: GlyphAccent = 'neutral';
-      if (sv.glyphMesh2 && sv.node.chordSlot) {
+      if (sv.node.type === 'bridge' && sv.node.sequenceSlots && sv.glyphMesh2 && sv.glyphMesh3) {
+        const [s0, s1, s2] = sv.node.sequenceSlots;
+        const onThisBridge = state.currentStoneId === sv.node.id;
+        const prog = onThisBridge ? state.bridgeProgress : sv.node.index < state.stonesCrossed ? 3 : 0;
+        const activeBeat = onThisBridge ? prog : isNextStone ? 0 : -1;
+        const beatAccent = (idx: number): GlyphAccent =>
+          idx < prog ? 'shortcut' : idx === activeBeat ? 'active' : 'neutral';
+
+        accent = beatAccent(0);
+        const l2 = getGlyph(s1);
+        const a2 = beatAccent(1);
+        const k2 = `${l2}|${a2}`;
+        if (sv.lastGlyphKey2 !== k2) {
+          sv.glyphMesh2.material.map = getGlyphTexture(l2, a2);
+          sv.glyphMesh2.material.needsUpdate = true;
+          sv.lastGlyphKey2 = k2;
+        }
+        const l3 = getGlyph(s2);
+        const a3 = beatAccent(2);
+        const k3 = `${l3}|${a3}`;
+        if (sv.lastGlyphKey3 !== k3) {
+          sv.glyphMesh3.material.map = getGlyphTexture(l3, a3);
+          sv.glyphMesh3.material.needsUpdate = true;
+          sv.lastGlyphKey3 = k3;
+        }
+        // Keep s0 label synced cleanly
+        const l1 = getGlyph(s0);
+        const k1 = `${l1}|${accent}`;
+        if (sv.lastGlyphKey !== k1) {
+          sv.glyphMesh.material.map = getGlyphTexture(l1, accent);
+          sv.glyphMesh.material.needsUpdate = true;
+          sv.lastGlyphKey = k1;
+        }
+        continue;
+      } else if (sv.glyphMesh2 && sv.node.chordSlot) {
         // Twin Chord Stone: left slot in teal, right slot in coral (or gold when primed!)
         const leftPrimed = isNextStone && state.chordHalfSlot === sv.node.slot;
         const rightPrimed = isNextStone && state.chordHalfSlot === sv.node.chordSlot;
