@@ -20,6 +20,11 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   });
   page.on('pageerror', (err) => errors.push(err.message));
 
+  // Vercel Web Analytics is only served on Vercel; stub it so local preview doesn't log a 404
+  await page.route('**/_vercel/insights/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/javascript', body: '' })
+  );
+
   await page.goto('/');
 
   // 0. Interactive "PRESS START" boot splash
@@ -99,5 +104,119 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   await expect(page.locator('[data-screen="playing"]')).toBeVisible();
   expect((await getNextInfo()).playerState).toBe('BankIdle');
 
+  expect(errors).toEqual([]);
+});
+
+test('Bridge Stone: 3-beat sequence, wobble recovery mid-bridge, and saved best matches Results score', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.route('**/_vercel/insights/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/javascript', body: '' })
+  );
+  // Freeze real time so only explicit __GAME.step() frames advance the sim
+  await page.clock.install();
+  await page.goto('/?instant=1&mode=flow&crossing=endless');
+  await page.clock.runFor(500);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+
+  type Snap = {
+    ps: string;
+    screen: string;
+    curType: string | null;
+    seq: string[] | null;
+    bp: number;
+    next: { type: string; slot: string; chord?: string } | null;
+    bridges: number;
+    score: number;
+  };
+  const snap = () =>
+    page.evaluate((): Snap => {
+      const g = (window as any).__GAME;
+      const s = g.getState();
+      const stones = s.graph.stones;
+      const cur = s.currentStoneId === null ? null : stones.find((n: any) => n.id === s.currentStoneId);
+      const next = cur ? stones.find((n: any) => n.id === cur.nextIds[0]) : stones[0];
+      return {
+        ps: s.playerState,
+        screen: g.getScreen(),
+        curType: cur?.type ?? null,
+        seq: cur?.sequenceSlots ?? null,
+        bp: s.bridgeProgress,
+        next: next ? { type: next.type, slot: next.slot, chord: next.chordSlot } : null,
+        bridges: s.bridgeCleared,
+        score: s.score,
+      };
+    });
+  const step = (n: number) => page.evaluate((f) => (window as any).__GAME.step(f), n);
+  const press = async (slot: string) => {
+    await page.keyboard.down(SLOT_TO_KEY[slot]);
+    await step(1);
+    await page.keyboard.up(SLOT_TO_KEY[slot]);
+  };
+
+  let wobbledMidBridge = false;
+  for (let i = 0; i < 400; i++) {
+    const x = await snap();
+    expect(x.ps).not.toBe('Falling');
+    if (x.bridges >= 2) break;
+    if (x.ps === 'Airborne') {
+      await step(4);
+      continue;
+    }
+    if (x.curType === 'bridge' && x.seq && x.bp < 3) {
+      if (!wobbledMidBridge && x.bp === 1) {
+        const wrong = Object.keys(SLOT_TO_KEY).find((k) => !x.seq!.includes(k))!;
+        await press(wrong);
+        await step(2);
+        expect((await snap()).ps).toBe('Wobbling');
+        wobbledMidBridge = true;
+      }
+      await press(x.seq[x.bp]);
+      await step(6);
+      continue;
+    }
+    const n = x.next!;
+    if (n.type === 'chord' && n.chord) {
+      await page.keyboard.down(SLOT_TO_KEY[n.slot]);
+      await page.keyboard.down(SLOT_TO_KEY[n.chord]);
+      await step(1);
+      await page.keyboard.up(SLOT_TO_KEY[n.slot]);
+      await page.keyboard.up(SLOT_TO_KEY[n.chord]);
+    } else if (n.type === 'echo') {
+      await press(n.slot);
+      await step(3);
+      await press(n.slot);
+    } else {
+      await press(n.slot);
+    }
+    await step(16);
+  }
+  const done = await snap();
+  expect(wobbledMidBridge).toBe(true);
+  expect(done.bridges).toBeGreaterThanOrEqual(2);
+
+  // Splash right away: saved best must include every point shown on Results
+  const wrong = Object.keys(SLOT_TO_KEY).find((k) => k !== done.next?.slot && k !== done.next?.chord)!;
+  await press(wrong);
+  await step(2);
+  await press(wrong);
+  await step(2);
+  const final = await snap();
+  expect(final.ps).toBe('Falling');
+  await step(50);
+  await page.clock.runFor(200);
+  await expect(page.locator('[data-screen="results"]')).toBeVisible({ timeout: 5000 });
+  const saved = await page.evaluate(() => {
+    for (const v of Object.values(localStorage)) {
+      if (v.includes('endlessBest')) return JSON.parse(v).endlessBest.flow.score as number;
+    }
+    return -1;
+  });
+  expect(saved).toBe(final.score);
   expect(errors).toEqual([]);
 });
