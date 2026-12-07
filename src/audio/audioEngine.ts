@@ -332,7 +332,7 @@ export function createAudioEngine(): AudioEngine {
     }
   };
 
-  const handleEvents = (events: SimEvent[], _state: Readonly<GameState>): void => {
+  const handleEvents = (events: SimEvent[], state: Readonly<GameState>): void => {
     if (events.length === 0 || !ctx) return;
     for (const ev of events) {
       if (ev.type === 'STEP_LAUNCH') {
@@ -350,6 +350,17 @@ export function createAudioEngine(): AudioEngine {
           playStoneFootstep(ctx, ev.flowMultiplier, false);
         } else {
           playStoneFootstep(ctx, ev.flowMultiplier, ev.isShortcut);
+        }
+        // Subtle pentatonic koto/chime note climbing with Clean Streak (blossoms during Spirit Surge)
+        if (state.cleanStreak >= 2 && sfxVol > 0.001) {
+          const idx = (state.cleanStreak - 2) % PENTATONIC_HZ.length;
+          const octave = state.cleanStreak >= 12 ? 2 : 1;
+          const hz = PENTATONIC_HZ[idx] * octave;
+          const gain = Math.min(0.11, 0.055 + Math.min(state.cleanStreak, 20) * 0.0025);
+          playTone(ctx, hz, 0.22, 'triangle', gain, undefined, 0, 0.004);
+          if (state.surgeActive) {
+            playTone(ctx, hz * 2, 0.28, 'sine', 0.055, undefined, 0.018, 0.006);
+          }
         }
       } else if (ev.type === 'ECHO_BOUNCE') {
         // Resonant harmonic stone prime (tactile knock + warm bell overtone)

@@ -23,6 +23,7 @@ import type {
 
 export interface SceneRenderer {
   syncCrossing(graph: CrossingGraph, crossingId: CrossingId, pbStoneIndex?: number): void;
+  setDailyLeaderStone(stoneIndex: number): void;
   setScarfPalette(paletteId: ScarfPaletteId): void;
   render(
     state: Readonly<GameState>,
@@ -549,7 +550,23 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
   let currentCrossingId: CrossingId = 'endless';
   let currentPbStoneIndex = 0;
+  let currentDailyLeaderStone = 0;
   let syncedStoneCount = 0;
+
+  // Daily River #1 Leader Beacon (royal violet & gold lantern flag planted opposite the PB flag)
+  const dailyLeaderBeacon = new THREE.Group();
+  const dlPoleMat = new THREE.MeshStandardMaterial({ color: 0x4c1d95, roughness: 0.45, metalness: 0.25 });
+  const dlBannerMat = new THREE.MeshBasicMaterial({ color: 0x9333ea, side: THREE.DoubleSide });
+  const dlOrbMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  const dlPole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 2.0, 6), dlPoleMat);
+  dlPole.position.y = 0.95;
+  const dlBanner = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), dlBannerMat);
+  dlBanner.position.set(-0.36, 1.62, 0);
+  const dlOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), dlOrbMat);
+  dlOrb.position.set(0, 2.1, 0);
+  dailyLeaderBeacon.add(dlPole, dlBanner, dlOrb);
+  dailyLeaderBeacon.visible = false;
+  scene.add(dailyLeaderBeacon);
   let elapsedRenderTime = 0;
   let lanternTrailTimer = 0;
   let shakeIntensity = 0;
@@ -601,20 +618,41 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
     parent.add(tree);
   };
 
-  const addToriiGate = (parent: THREE.Group, x: number, y: number, z: number, fadeableWorldZ?: number): void => {
+  const addToriiGate = (
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    fadeableWorldZ?: number,
+    isCelestial = false
+  ): void => {
     const gate = new THREE.Group();
     gate.position.set(x, y, z);
 
     const gToriiMat = fadeableWorldZ !== undefined ? toriiMat.clone() : toriiMat;
     const gCapMat = fadeableWorldZ !== undefined ? toriiCapMat.clone() : toriiCapMat;
+    if (isCelestial) {
+      gToriiMat.color.setHex(0xeab308);
+      gToriiMat.emissive.setHex(0x6b21a8);
+      gToriiMat.emissiveIntensity = 0.38;
+      gCapMat.color.setHex(0x3b0764);
+    }
     if (fadeableWorldZ !== undefined) {
       gToriiMat.transparent = true;
       gCapMat.transparent = true;
       milestoneGates.push({ z: fadeableWorldZ, mats: [gToriiMat, gCapMat] });
     }
 
-    const pillarSpan = fadeableWorldZ !== undefined ? 2.25 : 1.45;
-    const pillarH = fadeableWorldZ !== undefined ? 4.2 : 3.2;
+    const pillarSpan = isCelestial ? 2.55 : fadeableWorldZ !== undefined ? 2.25 : 1.45;
+    const pillarH = isCelestial ? 4.9 : fadeableWorldZ !== undefined ? 4.2 : 3.2;
+
+    if (isCelestial) {
+      for (const px of [-pillarSpan, pillarSpan]) {
+        const starOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), lanternGlowMat);
+        starOrb.position.set(px, pillarH + 0.55, 0);
+        gate.add(starOrb);
+      }
+    }
 
     for (const px of [-pillarSpan, pillarSpan]) {
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, pillarH, 8), gToriiMat);
@@ -1025,9 +1063,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
-    // Torii Milestone Gate straddling every 25th stone in Endless Ascent / Daily River!
+    // Torii Milestone Gate straddling every 25th stone (Celestial Gate at Stone 100 / 200+!)
     if ((currentCrossingId === 'endless' || currentCrossingId === 'daily') && (node.index + 1) % 25 === 0) {
-      addToriiGate(group, -node.x, 0.02, 0.25, node.z + 0.25);
+      addToriiGate(group, -node.x, 0.02, 0.25, node.z + 0.25, (node.index + 1) % 100 === 0);
     }
 
     // Glowing 3D Personal Best Flag planted beside the PB stone!
@@ -1344,11 +1382,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       floatingLanternGroup.position.y = -smoothSkyBlend * 16;
       mountainRangeGroup.position.y = -smoothSkyBlend * 12;
 
-      // Continuous 4-stop lighting, fog & sky-dome interpolation (0=Sunlit, 1=Golden, 2=Cloud, 3=Twilight)
+      // Continuous 4-stop lighting, fog, particle & sky-dome interpolation (0=Sunlit, 1=Golden, 2=Cloud, 3=Twilight)
       const fogStops = [0xcbe8f2, 0xe6cbb0, 0xf2c2a2, 0x3a2f5c];
       const sunStops = [0xfff5db, 0xffd9a0, 0xffc68f, 0xb8a8f0];
       const hemiSkyStops = [0xdff5ff, 0xffeacc, 0xffe0d0, 0x6b5b9e];
       const zenithStops = [0x3b8ec9, 0x4573a6, 0x5c4d8a, 0x1d1838];
+      const petalStops = [0xffc6d3, 0xffd27a, 0xfff6eb, 0xd8b4fe];
       const seg = Math.min(2, Math.floor(smoothBiomeProgress));
       const localT = smoothBiomeProgress - seg;
 
@@ -1365,6 +1404,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(curFog);
       sun.color.copy(curSun);
       hemi.color.copy(curHemi);
+      petalMat.color.copy(lerpHex(petalStops));
+      petalMat.opacity = 0.78 + twilightT * (0.15 + Math.sin(elapsedRenderTime * 4.5) * 0.12);
       mountainMat.color.setHex(0x5c8090).lerp(new THREE.Color(0x7c5e82), Math.min(1, smoothBiomeProgress / 2)).lerp(new THREE.Color(0x3a2e58), twilightT * 0.65);
       mountainFarMat.color.setHex(0x8aa8b8).lerp(new THREE.Color(0xb88b9c), Math.min(1, smoothBiomeProgress / 2)).lerp(new THREE.Color(0x4c3f70), twilightT * 0.65);
     }
@@ -1591,6 +1632,31 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       }
     }
 
+    // Position Daily River #1 Leader Beacon beside today's top stone (if loaded and in graph)
+    if (currentCrossingId === 'daily' && currentDailyLeaderStone > 0) {
+      let leaderStone: StoneNode | null = null;
+      for (const sv of stoneVisuals.values()) {
+        if (!sv.node.isShortcut && sv.node.index === currentDailyLeaderStone - 1) {
+          leaderStone = sv.node;
+          break;
+        }
+      }
+      if (leaderStone) {
+        dailyLeaderBeacon.visible = true;
+        dailyLeaderBeacon.position.set(
+          leaderStone.x - (leaderStone.radius + 0.36),
+          leaderStone.y,
+          leaderStone.z
+        );
+        dlOrb.rotation.y = elapsedRenderTime * 2.4;
+        dlOrb.position.y = 2.1 + Math.sin(elapsedRenderTime * 3.2) * 0.1;
+      } else {
+        dailyLeaderBeacon.visible = false;
+      }
+    } else {
+      dailyLeaderBeacon.visible = false;
+    }
+
     // Smoothly fade Torii Milestone Gates to translucent when runner is near so stones behind are 100% readable
     for (const mg of milestoneGates) {
       const dz = mg.z - state.playerZ;
@@ -1785,6 +1851,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
   return {
     syncCrossing,
+    setDailyLeaderStone: (stoneIndex: number) => {
+      currentDailyLeaderStone = Math.max(0, Math.floor(stoneIndex));
+    },
     setScarfPalette,
     render,
     resize,

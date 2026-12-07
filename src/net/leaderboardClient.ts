@@ -43,22 +43,32 @@ async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 4
   }
 }
 
+const boardCache = new Map<string, { ts: number; res: DailyLeaderboardResponse }>();
+const CACHE_TTL_MS = 30_000;
+
 export async function fetchDailyLeaderboard(
   date: string,
   mode: GameMode
 ): Promise<DailyLeaderboardResponse> {
+  const key = `${date}:${mode}`;
+  const cached = boardCache.get(key);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return cached.res;
+  }
   try {
     const res = await fetchWithTimeout(
       `${getEndpoint()}?date=${encodeURIComponent(date)}&mode=${encodeURIComponent(mode)}`
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as DailyLeaderboardResponse;
-    return {
+    const out: DailyLeaderboardResponse = {
       date,
       mode,
       persistent: Boolean(data.persistent),
       entries: Array.isArray(data.entries) ? data.entries : [],
     };
+    boardCache.set(key, { ts: Date.now(), res: out });
+    return out;
   } catch {
     return { date, mode, persistent: false, entries: [], offline: true };
   }
@@ -80,11 +90,18 @@ export async function submitDailyScore(payload: {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as DailySubmitResponse;
-    return {
+    const out: DailySubmitResponse = {
       ok: Boolean(data.ok),
       rank: typeof data.rank === 'number' ? data.rank : null,
       entries: Array.isArray(data.entries) ? data.entries : [],
     };
+    if (out.ok) {
+      boardCache.set(`${payload.date}:${payload.mode}`, {
+        ts: Date.now(),
+        res: { date: payload.date, mode: payload.mode, persistent: true, entries: out.entries },
+      });
+    }
+    return out;
   } catch {
     return { ok: false, rank: null, entries: [], offline: true };
   }
