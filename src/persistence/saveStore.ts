@@ -47,6 +47,7 @@ export interface SaveData {
     seenEcho: boolean;
     seenMist: boolean;
     seenChord: boolean;
+    seenBridge: boolean;
   };
   settings: SaveSettings;
 }
@@ -106,6 +107,7 @@ export function createDefaultSave(): SaveData {
       seenEcho: false,
       seenMist: false,
       seenChord: false,
+      seenBridge: false,
     },
     settings: {
       masterVolume: 0.85,

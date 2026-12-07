@@ -170,6 +170,14 @@ const advanceToNextStage = (): void => {
   }
 };
 
+const recordEndlessProgress = (st: Readonly<GameState>): void => {
+  if (st.crossingId === 'endless') {
+    saveData = saveStore.recordEndlessScore(st.mode, st.stonesCrossed, st.score);
+  } else if (st.crossingId === 'daily') {
+    saveData = saveStore.recordDailyScore(activeDailyDateKey, st.mode, st.stonesCrossed, st.score);
+  }
+};
+
 const pauseActiveRun = (): void => {
   engine.setPaused(true);
   audio.setSuspended(true);
@@ -309,22 +317,14 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           if (stNow.mode === 'twister' && !saveData.onboarding.seenTwister) {
             saveData = saveStore.markOnboarding('seenTwister');
           }
-          if (stNow.crossingId === 'endless') {
-            saveData = saveStore.recordEndlessScore(
-              stNow.mode,
-              stNow.stonesCrossed,
-              stNow.score
-            );
-          } else if (stNow.crossingId === 'daily') {
-            saveData = saveStore.recordDailyScore(
-              activeDailyDateKey,
-              stNow.mode,
-              stNow.stonesCrossed,
-              stNow.score
-            );
-          }
+          recordEndlessProgress(stNow);
+        } else if (ev.type === 'SPLASH') {
+          // Score earned after the last landing (Bridge beats, Echo bounce, composed saves) must persist too
+          recordEndlessProgress(engine.getState());
         } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
           saveData = saveStore.markOnboarding('seenEcho');
+        } else if (ev.type === 'BRIDGE_STEP' && ev.stepIndex === 3 && !saveData.onboarding.seenBridge) {
+          saveData = saveStore.markOnboarding('seenBridge');
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {
@@ -345,7 +345,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       if (
         (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
         stAfter.playerState === 'Falling' &&
-        stAfter.splashTimer >= 1.15 &&
+        stAfter.splashTimer >= 0.7 &&
         stAfter.stonesCrossed >= 1
       ) {
         const newlyDone = getActiveGoals(saveData.completedGoalIds).filter((g) => g.check(stAfter));

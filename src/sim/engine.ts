@@ -378,6 +378,7 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     const stepSlot = cur.sequenceSlots[nextIdx];
     state.bridgeProgress = nextIdx + 1; // 2 or 3
     state.playerState = 'Grounded';
+    state.sinkElapsed = 0;
     state.playerZ = state.bridgeProgress === 2 ? cur.z : cur.z + 0.82;
     state.lastFootSide = getSlotSide(stepSlot);
     state.timeSinceLastStep = 0;
