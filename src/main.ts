@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { bootProceduralVisualManifest } from './art/procedural/visualManifest';
 import { createAudioEngine } from './audio/audioEngine';
 import { triggerHaptics } from './audio/haptics';
+import { fetchDailyLeaderboard } from './net/leaderboardClient';
 import { createInputManager } from './input/inputManager';
 import { createSaveStore } from './persistence/saveStore';
 import { createYTPlayablesBridge } from './platform/ytPlayables';
@@ -48,7 +49,9 @@ const initialCrossing = parseCrossing(params.get('crossing'));
 const initialStage = Math.max(1, Math.min(3, Number(params.get('stage')) || 1));
 const initialChaos = params.get('chaos') === '1';
 const explicitSeedParam = params.get('seed') ? Number(params.get('seed')) : undefined;
-const initialSeed = resolveSeed(initialCrossing, explicitSeedParam);
+let pendingChallengeSeed: number | undefined =
+  explicitSeedParam !== undefined && Number.isFinite(explicitSeedParam) ? explicitSeedParam : undefined;
+const initialSeed = resolveSeed(initialCrossing, pendingChallengeSeed);
 
 const inputManager = createInputManager({
   chaosKeys: initialChaos,
@@ -135,6 +138,17 @@ const startRun = (
     extendedWobble: saveData.settings.extendedWobble,
   });
   renderer.syncCrossing(engine.getState().graph, crossingId, runStartPbStones);
+  if (crossingId === 'daily') {
+    renderer.setDailyLeaderStone(0);
+    const reqDate = activeDailyDateKey;
+    void fetchDailyLeaderboard(reqDate, mode).then((res) => {
+      if (engine.getState().crossingId === 'daily' && activeDailyDateKey === reqDate) {
+        renderer.setDailyLeaderStone(res.entries[0]?.stones ?? 0);
+      }
+    });
+  } else {
+    renderer.setDailyLeaderStone(0);
+  }
   screenController.setRunSummary(null);
   screenController.setSelection(mode, crossingId, stage, chaosKeys);
   screenController.setScreen('playing');
@@ -165,7 +179,12 @@ const pauseActiveRun = (): void => {
 };
 
 const screenController = createScreenController(uiRoot, {
-  onStartRun: (mode, crossingId, stage, chaosKeys) => startRun(mode, crossingId, stage, chaosKeys),
+  onStartRun: (mode, crossingId, stage, chaosKeys) => {
+    const seedToUse =
+      pendingChallengeSeed !== undefined && crossingId === initialCrossing ? pendingChallengeSeed : undefined;
+    pendingChallengeSeed = undefined;
+    startRun(mode, crossingId, stage, chaosKeys, seedToUse);
+  },
   onRetry: () => {
     const s = engine.getState();
     const keepSeed = s.crossingId === 'endless' || s.crossingId === 'daily' ? undefined : s.seed;

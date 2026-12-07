@@ -512,7 +512,17 @@ export function createScreenController(
         const dateKey = runSummary?.dailyDateKey ?? getDailyDateKey();
         const isDaily = state.crossingId === 'daily';
         const dateLabel = isDaily ? ` · ${dateKey}` : '';
-        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n🪨 ${stones} stones · ⛩️×${milestones} · 🔥${bestStreak} streak · ${score.toLocaleString()} pts\nhttps://tobi-weld.vercel.app`;
+        const biomeTrail = [
+          '🌊',
+          stones >= 25 ? '⛩️🌅' : '',
+          stones >= 50 ? '⛩️☁️' : '',
+          stones >= 75 ? '⛩️🌙' : '',
+          stones >= 100 ? '⛩️✨' : '',
+        ].join('');
+        const challengeUrl = isDaily
+          ? `https://tobi-weld.vercel.app/?mode=${state.mode}&crossing=daily`
+          : `https://tobi-weld.vercel.app/?mode=${state.mode}&crossing=endless&seed=${state.seed}`;
+        const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n${biomeTrail} · ${stones} stones · ${bestStreak} streak · ${score.toLocaleString()} pts\nRace this river: ${challengeUrl}`;
 
         if (isDaily) {
           loadDailyBoard(state.mode, false, dateKey, save.playerName);
