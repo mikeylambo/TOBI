@@ -332,6 +332,8 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           recordEndlessProgress(engine.getState());
         } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
           saveData = saveStore.markOnboarding('seenEcho');
+        } else if (ev.type === 'BRIDGE_STEP' && ev.stepIndex === 3 && !saveData.onboarding.seenBridge) {
+          saveData = saveStore.markOnboarding('seenBridge');
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {
@@ -352,7 +354,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
       if (
         (stAfter.crossingId === 'endless' || stAfter.crossingId === 'daily') &&
         stAfter.playerState === 'Falling' &&
-        stAfter.splashTimer >= 1.15 &&
+        stAfter.splashTimer >= 0.7 &&
         stAfter.stonesCrossed >= 1
       ) {
         const newlyDone = getActiveGoals(saveData.completedGoalIds).filter((g) => g.check(stAfter));

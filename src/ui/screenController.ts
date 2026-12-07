@@ -717,8 +717,9 @@ export function createScreenController(
           <div class="tobi-card" style="max-width:480px;">
             <div class="tobi-tagline" style="margin-bottom:6px;">${cfg.name} · Stage ${state.stage} · ${MODE_LABELS[state.mode].title}</div>
             <h2 style="margin:0 0 12px;font-size:30px;font-weight:900;">
-              STAGE CLEAR!
+              ${hasNext ? 'STAGE CLEAR!' : 'ALL CROSSINGS CLEARED!'}
             </h2>
+            ${hasNext ? '' : `<p style="margin:0 0 14px;">You crossed every river in ${MODE_LABELS[state.mode].title}. Try another mode, or chase your best in Endless Ascent.</p>`}
             <div class="tobi-row" style="gap:14px;margin-bottom:18px;">
               <div class="tobi-pill">TIME ${state.elapsedTime.toFixed(2)}s</div>
               <div class="tobi-pill">SCORE ${state.score}</div>
@@ -1099,6 +1100,19 @@ export function createScreenController(
       } else if (!save.onboarding.completedIntro && state.stonesCrossed === 2) {
         tip = `One more — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] to build your rhythm`;
         pulseSlots.add(nextStone.slot);
+      } else if (
+        curStone?.type === 'bridge' &&
+        curStone.sequenceSlots &&
+        state.bridgeProgress < 3 &&
+        !save.onboarding.seenBridge
+      ) {
+        const needed = curStone.sequenceSlots[state.bridgeProgress];
+        tip = `Bridge — ${verb.toLowerCase()} [${getGlyph(needed)}] next (${state.bridgeProgress + 1} of 3)`;
+        pulseSlots.add(needed);
+      } else if (nextStone.type === 'bridge' && nextStone.sequenceSlots && !save.onboarding.seenBridge) {
+        const [a, b, c] = nextStone.sequenceSlots;
+        tip = `Bridge Stone ahead — ${verb.toLowerCase()} [${getGlyph(a)}] [${getGlyph(b)}] [${getGlyph(c)}] in order`;
+        pulseSlots.add(a);
       } else if (nextStone.type === 'chord' && nextStone.chordSlot && !save.onboarding.seenChord) {
         tip = `Chord Stone — ${verb.toLowerCase()} [${getGlyph(nextStone.slot)}] + [${getGlyph(nextStone.chordSlot)}] together!`;
         pulseSlots.add(nextStone.slot);
