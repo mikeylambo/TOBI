@@ -298,3 +298,60 @@ export function createSaveStore(storage?: Storage): SaveStore {
     reset,
   };
 }
+
+const maxRecord = (a: EndlessRecord | undefined, b: EndlessRecord | undefined): EndlessRecord => ({
+  stones: Math.max(a?.stones ?? 0, b?.stones ?? 0),
+  score: Math.max(a?.score ?? 0, b?.score ?? 0),
+});
+
+/**
+ * Combine this device's save with a cloud save without losing progress from either side.
+ * Progress (records, bests, goals, unlocks, onboarding) is unioned / maxed.
+ * Preferences (settings, scarf, name) follow the cloud copy, which carries them across devices.
+ */
+export function mergeSaves(local: SaveData, cloud: Partial<SaveData>): SaveData {
+  if (!cloud || cloud.version !== local.version) return local;
+  const base = createDefaultSave();
+
+  const records: Record<string, CrossingRecord> = { ...local.records };
+  for (const [key, rec] of Object.entries(cloud.records ?? {})) {
+    const prev = records[key];
+    records[key] = prev
+      ? {
+          bestTimeSec: Math.min(prev.bestTimeSec, rec.bestTimeSec),
+          bestScore: Math.max(prev.bestScore, rec.bestScore),
+          dryshod: prev.dryshod || rec.dryshod,
+          maxFlow: Math.max(prev.maxFlow, rec.maxFlow),
+        }
+      : rec;
+  }
+
+  const endlessBest = { ...base.endlessBest };
+  for (const mode of Object.keys(endlessBest) as GameMode[]) {
+    endlessBest[mode] = maxRecord(local.endlessBest[mode], cloud.endlessBest?.[mode]);
+  }
+
+  const dailyBest: Record<string, EndlessRecord> = { ...local.dailyBest };
+  for (const [key, rec] of Object.entries(cloud.dailyBest ?? {})) {
+    dailyBest[key] = maxRecord(dailyBest[key], rec);
+  }
+
+  const onboarding = { ...local.onboarding };
+  for (const key of Object.keys(onboarding) as (keyof SaveData['onboarding'])[]) {
+    onboarding[key] = Boolean(onboarding[key] || cloud.onboarding?.[key]);
+  }
+
+  return {
+    ...local,
+    playerName: cloud.playerName || local.playerName,
+    selectedScarf: cloud.selectedScarf ?? local.selectedScarf,
+    settings: { ...local.settings, ...(cloud.settings ?? {}) },
+    completedGoalIds: [...new Set([...local.completedGoalIds, ...(cloud.completedGoalIds ?? [])])],
+    chaosKeysUnlocked: local.chaosKeysUnlocked || Boolean(cloud.chaosKeysUnlocked),
+    twisterUnlocked: local.twisterUnlocked || Boolean(cloud.twisterUnlocked),
+    records,
+    endlessBest,
+    dailyBest,
+    onboarding,
+  };
+}

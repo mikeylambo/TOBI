@@ -23,7 +23,7 @@ export interface DailySubmitResponse {
   offline?: boolean;
 }
 
-function isPlayablesEnv(): boolean {
+export function isPlayablesEnv(): boolean {
   return (
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { ytgame?: { IN_PLAYABLES_ENV?: boolean } }).ytgame?.IN_PLAYABLES_ENV)

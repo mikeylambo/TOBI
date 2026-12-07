@@ -8,6 +8,7 @@ import {
 import { GAME_TITLE } from '../sim/tuning';
 import {
   fetchDailyLeaderboard,
+  isPlayablesEnv,
   submitDailyScore,
   type DailyLeaderboardEntry,
 } from '../net/leaderboardClient';
@@ -393,7 +394,7 @@ export function createScreenController(
             ${chaosBtn}
             <div class="tobi-row" style="margin-top:16px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
-              ${selectedCrossing === 'daily' ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
+              ${selectedCrossing === 'daily' && !isPlayablesEnv() ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
               <button class="tobi-btn secondary" id="btn-settings">SETTINGS</button>
             </div>
           </div>
@@ -524,7 +525,9 @@ export function createScreenController(
           : `https://tobi-weld.vercel.app/?mode=${state.mode}&crossing=endless&seed=${state.seed}`;
         const shareText = `TOBI ${cfg.name}${dateLabel} (${MODE_LABELS[state.mode].title})\n${biomeTrail} · ${stones} stones · ${bestStreak} streak · ${score.toLocaleString()} pts\nRace this river: ${challengeUrl}`;
 
-        if (isDaily) {
+        // YouTube Playables: no online board (CSP) and no off-platform links, so hide standings + Share
+        const inPlayables = isPlayablesEnv();
+        if (isDaily && !inPlayables) {
           loadDailyBoard(state.mode, false, dateKey, save.playerName);
         }
 
@@ -532,7 +535,7 @@ export function createScreenController(
         const inputVal = draftPlayerName !== null ? draftPlayerName : save.playerName;
 
         const usedAssist = Boolean(runSummary?.usedExtendedWobble || save.settings.extendedWobble);
-        const dailyBoardHtml = isDaily
+        const dailyBoardHtml = isDaily && !inPlayables
           ? `
             <div class="tobi-lb-box">
               <div class="tobi-lb-header">DAILY STANDINGS · ${MODE_LABELS[state.mode].title.toUpperCase()}</div>
@@ -620,7 +623,7 @@ export function createScreenController(
               ${dailyBoardHtml}
               <div class="tobi-row" style="margin-top:10px;">
                 <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
-                <button class="tobi-btn secondary" id="btn-share-res">SHARE</button>
+                ${inPlayables ? '' : `<button class="tobi-btn secondary" id="btn-share-res">SHARE</button>`}
                 <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
               </div>
               <textarea class="tobi-share-fallback" id="share-fallback" readonly style="display:none;"></textarea>

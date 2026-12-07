@@ -4,7 +4,7 @@ import { createAudioEngine } from './audio/audioEngine';
 import { triggerHaptics } from './audio/haptics';
 import { fetchDailyLeaderboard } from './net/leaderboardClient';
 import { createInputManager } from './input/inputManager';
-import { createSaveStore } from './persistence/saveStore';
+import { SAVE_KEY, createSaveStore, mergeSaves, type SaveData } from './persistence/saveStore';
 import { createYTPlayablesBridge } from './platform/ytPlayables';
 import { createSceneRenderer } from './render/sceneRenderer';
 import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
@@ -19,7 +19,39 @@ bootProceduralVisualManifest();
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui') as HTMLElement;
 
-const saveStore = createSaveStore();
+const yt = createYTPlayablesBridge();
+
+// Every local save is mirrored to YouTube Playables cloud storage (debounced) so no progress is device-bound
+let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const cloudMirrorStorage: Storage | undefined =
+  typeof localStorage === 'undefined'
+    ? undefined
+    : new Proxy(localStorage, {
+        get(target, prop) {
+          if (prop === 'setItem') {
+            return (key: string, value: string) => {
+              target.setItem(key, value);
+              if (key !== SAVE_KEY || !yt.isPlayablesEnv) return;
+              if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+              cloudSaveTimer = setTimeout(() => {
+                cloudSaveTimer = null;
+                yt.saveCloudSave(value);
+              }, 400);
+            };
+          }
+          const v = Reflect.get(target, prop, target);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+const saveStore = createSaveStore(cloudMirrorStorage);
+const flushCloudSave = (): void => {
+  if (!cloudSaveTimer) return;
+  clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = null;
+  const raw = localStorage.getItem(SAVE_KEY);
+  if (raw) yt.saveCloudSave(raw);
+};
+window.addEventListener('pagehide', flushCloudSave);
 let saveData = saveStore.load();
 
 const params = new URLSearchParams(window.location.search);
@@ -59,7 +91,6 @@ const inputManager = createInputManager({
 });
 inputManager.attachWindowListeners(window);
 
-const yt = createYTPlayablesBridge();
 let ytAudioEnabled = yt.isAudioEnabled();
 
 const audio = createAudioEngine();
@@ -72,21 +103,21 @@ yt.onAudioChange((enabled) => {
   ytAudioEnabled = enabled;
   applyAudioVolumes();
 });
+const renderer = createSceneRenderer(canvas);
 void yt.loadCloudSave().then((raw) => {
   if (!raw) return;
   try {
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.version === saveData.version) {
-      saveStore.save(parsed);
-      saveData = saveStore.load();
-      applyAudioVolumes();
-    }
+    const cloud = JSON.parse(raw) as Partial<SaveData>;
+    // Merge, never overwrite: keep any progress made on this device before/while the cloud copy loaded
+    saveStore.save(mergeSaves(saveStore.load(), cloud));
+    saveData = saveStore.load();
+    renderer.setScarfPalette(saveData.selectedScarf);
+    applyAudioVolumes();
   } catch {
     // Ignore malformed cloud save
   }
 });
 
-const renderer = createSceneRenderer(canvas);
 const handleViewportResize = (): void => {
   renderer.resize();
 };
@@ -216,7 +247,6 @@ const screenController = createScreenController(uiRoot, {
   onUpdateSettings: (partial) => {
     saveData = saveStore.updateSettings(partial);
     applyAudioVolumes();
-    yt.saveCloudSave(JSON.stringify(saveData));
     inputManager.setOptions({ gamepadLeftLayout: saveData.settings.gamepadLeftLayout });
     engine.setExtendedWobble(saveData.settings.extendedWobble);
     if (saveData.settings.extendedWobble) {
@@ -242,6 +272,7 @@ if (params.get('menu') !== '1') {
 
 // YouTube Playables + Focus loss auto-pause + audio suspend (§20)
 const pauseFromHost = (): void => {
+  flushCloudSave();
   if (screenController.getScreen() === 'playing') {
     pauseActiveRun();
   } else {
@@ -364,8 +395,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           completedGoalLabels: newlyDone.map((g) => g.label),
         });
         yt.sendScore(stAfter.score);
-        yt.saveCloudSave(JSON.stringify(saveData));
-        inputManager.clearTouch();
+            inputManager.clearTouch();
         engine.setPaused(true);
         screenController.setScreen('results');
         inputManager.setMenuGuardFrames(TUNING.MENU_GUARD_FRAMES);
