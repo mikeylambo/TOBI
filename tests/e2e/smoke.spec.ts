@@ -20,6 +20,11 @@ test('TOBI end-to-end smoke flow: Title → Hub → Wobble & Recovery → Anti-M
   });
   page.on('pageerror', (err) => errors.push(err.message));
 
+  // Vercel Web Analytics is only served on Vercel; stub it so local preview doesn't log a 404
+  await page.route('**/_vercel/insights/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/javascript', body: '' })
+  );
+
   await page.goto('/');
 
   // 0. Interactive "PRESS START" boot splash

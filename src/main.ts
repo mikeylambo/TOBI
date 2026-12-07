@@ -149,6 +149,14 @@ const advanceToNextStage = (): void => {
   }
 };
 
+const recordEndlessProgress = (st: Readonly<GameState>): void => {
+  if (st.crossingId === 'endless') {
+    saveData = saveStore.recordEndlessScore(st.mode, st.stonesCrossed, st.score);
+  } else if (st.crossingId === 'daily') {
+    saveData = saveStore.recordDailyScore(activeDailyDateKey, st.mode, st.stonesCrossed, st.score);
+  }
+};
+
 const pauseActiveRun = (): void => {
   engine.setPaused(true);
   audio.setSuspended(true);
@@ -318,20 +326,10 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           if (stNow.mode === 'twister' && !saveData.onboarding.seenTwister) {
             saveData = saveStore.markOnboarding('seenTwister');
           }
-          if (stNow.crossingId === 'endless') {
-            saveData = saveStore.recordEndlessScore(
-              stNow.mode,
-              stNow.stonesCrossed,
-              stNow.score
-            );
-          } else if (stNow.crossingId === 'daily') {
-            saveData = saveStore.recordDailyScore(
-              activeDailyDateKey,
-              stNow.mode,
-              stNow.stonesCrossed,
-              stNow.score
-            );
-          }
+          recordEndlessProgress(stNow);
+        } else if (ev.type === 'SPLASH') {
+          // Score earned after the last landing (Bridge beats, Echo bounce, composed saves) must persist too
+          recordEndlessProgress(engine.getState());
         } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
           saveData = saveStore.markOnboarding('seenEcho');
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
