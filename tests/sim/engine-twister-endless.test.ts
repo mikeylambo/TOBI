@@ -214,7 +214,7 @@ describe('GameEngine — Twister & Endless modes', () => {
       expect(gap).toBeLessThanOrEqual(16);
     }
 
-    // Cross 35+ stones cleanly (handling Echo & Chord stones) to trigger Current, Lantern, and Surge
+    // Cross 35+ stones cleanly (handling Echo, Chord & Bridge stones) to trigger Current, Lantern, and Surge
     let sawChord = false;
     let sawLantern = false;
     let safety = 0;
@@ -225,6 +225,10 @@ describe('GameEngine — Twister & Endless modes', () => {
         engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
       } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
         const cur = getStone(engine, s.currentStoneId);
+        if (cur.type === 'bridge' && cur.sequenceSlots && s.bridgeProgress < 3) {
+          engine.step(makeInput({ justPressed: [cur.sequenceSlots[s.bridgeProgress]] }));
+          continue;
+        }
         const next = getStone(engine, cur.nextIds[0]);
         if (next.type === 'chord' && next.chordSlot) {
           sawChord = true;
@@ -315,5 +319,59 @@ describe('GameEngine — Twister & Endless modes', () => {
     }
     expect(engine.getState().triggeredSurge).toBe(true);
     expect(engine.getState().surgeActive).toBe(true);
+  });
+
+  it('spawns 3-button Bridge stones past stone 35 and requires all 3 sequential beats with mid-bridge wobble recovery', () => {
+    const engine = createGameEngine({ crossingId: 'endless', mode: 'flow', seed: 987654, chaosKeys: false });
+
+    // Advance until standing on a Bridge stone (beat 1 landed)
+    let safety = 0;
+    let foundBridge = false;
+    while (safety < 8000) {
+      safety++;
+      const s = engine.getState();
+      if (s.playerState === 'BankIdle') {
+        engine.step(makeInput({ justPressed: [getStone(engine, 0).slot] }));
+      } else if (s.playerState === 'Grounded' && s.currentStoneId !== null) {
+        const cur = getStone(engine, s.currentStoneId);
+        if (cur.type === 'bridge' && cur.sequenceSlots) {
+          foundBridge = true;
+          break;
+        }
+        const next = getStone(engine, cur.nextIds[0]);
+        if (next.type === 'chord' && next.chordSlot) {
+          engine.step(makeInput({ justPressed: [next.slot, next.chordSlot] }));
+        } else {
+          engine.step(makeInput({ justPressed: [next.slot] }));
+        }
+      } else {
+        engine.step(makeInput());
+      }
+    }
+
+    expect(foundBridge).toBe(true);
+    const bridge = getStone(engine, engine.getState().currentStoneId!);
+    expect(bridge.sequenceSlots?.length).toBe(3);
+    expect(engine.getState().bridgeProgress).toBe(1);
+
+    const [s0, s1, s2] = bridge.sequenceSlots!;
+    // Trigger wobble on Beat 2 with wrong key, then recover cleanly with s1
+    const bad = ALL_STANDARD_SLOTS.find((k) => k !== s1)!;
+    engine.step(makeInput({ justPressed: [bad] }));
+    expect(engine.getState().playerState).toBe('Wobbling');
+
+    const ev2 = engine.step(makeInput({ justPressed: [s1] }));
+    expect(ev2.some((e) => e.type === 'COMPOSED_SAVE')).toBe(true);
+    expect(ev2.some((e) => e.type === 'BRIDGE_STEP' && e.stepIndex === 2)).toBe(true);
+    expect(engine.getState().bridgeProgress).toBe(2);
+
+    // Clear Beat 3 -> bridge cleared bonus & ready to leap to next stone
+    const scoreBefore = engine.getState().score;
+    const ev3 = engine.step(makeInput({ justPressed: [s2] }));
+    expect(ev3.some((e) => e.type === 'BRIDGE_STEP' && e.stepIndex === 3)).toBe(true);
+    expect(engine.getState().bridgeProgress).toBe(3);
+    expect(engine.getState().bridgeCleared).toBe(1);
+    expect(engine.getState().score).toBeGreaterThanOrEqual(scoreBefore + 300);
+    expect(s0).not.toBe(s1);
   });
 });

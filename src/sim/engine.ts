@@ -68,6 +68,8 @@ function makeInitialState(cfg: EngineConfig): GameState {
     echoRemaining: 0,
     chordHalfSlot: null,
     chordTimer: 0,
+    bridgeProgress: 0,
+    bridgeCleared: 0,
     currentActive: false,
     currentZ: -10,
     activeLanternStoneId: null,
@@ -250,11 +252,12 @@ export function createGameEngine(config: EngineConfig): GameEngine {
     state.targetStoneId = null;
     state.playerX = stone.x;
     state.playerY = stone.y;
-    state.playerZ = stone.z;
+    state.playerZ = stone.type === 'bridge' ? stone.z - 0.82 : stone.z;
     state.sinkElapsed = 0;
     state.echoRemaining = 0;
     state.chordHalfSlot = null;
     state.chordTimer = 0;
+    state.bridgeProgress = stone.type === 'bridge' ? 1 : 0;
     state.stonesCrossed = Math.max(state.stonesCrossed, stone.index + 1);
     state.cleanStreak += 1;
     if (state.cleanStreak > state.maxCleanStreak) state.maxCleanStreak = state.cleanStreak;
@@ -336,6 +339,16 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       flowMultiplier: state.flowMultiplier,
       isShortcut: stone.isShortcut,
     });
+    if (stone.type === 'bridge') {
+      events.push({
+        type: 'BRIDGE_STEP',
+        stoneId: stone.id,
+        stepIndex: 1,
+        x: state.playerX,
+        y: state.playerY,
+        z: state.playerZ,
+      });
+    }
 
     // Check Crossing Clear for discrete crossings → launch heroic leap onto far-bank Torii platform
     if (!isEndlessMode() && stone.nextIds.length === 0) {
@@ -357,6 +370,48 @@ export function createGameEngine(config: EngineConfig): GameEngine {
 
     state.playerState = 'Grounded';
     return true;
+  };
+
+  const advanceBridgeStep = (cur: StoneNode, isRecovery: boolean, events: SimEvent[]): void => {
+    if (!cur.sequenceSlots || state.bridgeProgress >= 3) return;
+    const nextIdx = state.bridgeProgress; // 1 (beat 2) or 2 (beat 3)
+    const stepSlot = cur.sequenceSlots[nextIdx];
+    state.bridgeProgress = nextIdx + 1; // 2 or 3
+    state.playerState = 'Grounded';
+    state.playerZ = state.bridgeProgress === 2 ? cur.z : cur.z + 0.82;
+    state.lastFootSide = getSlotSide(stepSlot);
+    state.timeSinceLastStep = 0;
+    state.wobbleReason = null;
+
+    const surgeMult = state.surgeActive ? 2 : 1;
+    if (state.bridgeProgress === 2) {
+      state.score += 100 * surgeMult;
+    } else {
+      state.score += 300 * surgeMult;
+      state.bridgeCleared += 1;
+      if (!isRecovery) {
+        state.cleanStreak += 1;
+        if (state.cleanStreak > state.maxCleanStreak) state.maxCleanStreak = state.cleanStreak;
+        if (!state.surgeActive) {
+          state.flow4Streak += 1;
+          if (state.flow4Streak >= 15) {
+            state.surgeActive = true;
+            state.surgeTimer = 8.0;
+            state.triggeredSurge = true;
+            state.flow4Streak = 0;
+            events.push({ type: 'SURGE_START' });
+          }
+        }
+      }
+    }
+    events.push({
+      type: 'BRIDGE_STEP',
+      stoneId: cur.id,
+      stepIndex: state.bridgeProgress as 2 | 3,
+      x: state.playerX,
+      y: state.playerY,
+      z: state.playerZ,
+    });
   };
 
   // Pre-leap Echo (×2) handler: first tap primes the upcoming Echo stone, second tap launches onto it
@@ -402,29 +457,36 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       state.arcProgress += TUNING.DT / state.arcDuration;
       const t = Math.min(1, state.arcProgress);
       const ease = 1 - (1 - t) * (1 - t);
+      const targetZ = target.type === 'bridge' ? target.z - 0.82 : target.z;
       state.playerX = state.arcStartX + (target.x - state.arcStartX) * ease;
-      state.playerZ = state.arcStartZ + (target.z - state.arcStartZ) * ease;
+      state.playerZ = state.arcStartZ + (targetZ - state.arcStartZ) * ease;
       const baseY = state.arcStartY + (target.y - state.arcStartY) * t;
       state.playerY = baseY + Math.sin(t * Math.PI) * state.arcApex;
 
       if (t >= 1) {
         const landedGrounded = landOnStone(target, events);
         if (landedGrounded && state.bufferedSlot !== null) {
-          const nexts = getNextStones();
-          const chordNext = nexts.find(
-            (s) =>
-              s.type === 'chord' &&
-              s.chordSlot &&
-              (s.slot === state.bufferedSlot || s.chordSlot === state.bufferedSlot)
-          );
-          if (chordNext) {
-            state.chordHalfSlot = state.bufferedSlot;
-            state.chordTimer = 0.16;
-            events.push({ type: 'CHORD_PRIME', stoneId: chordNext.id, slot: state.bufferedSlot });
+          if (target.type === 'bridge' && target.sequenceSlots && state.bridgeProgress < 3) {
+            if (state.bufferedSlot === target.sequenceSlots[state.bridgeProgress]) {
+              advanceBridgeStep(target, false, events);
+            }
           } else {
-            const match = nexts.find((s) => s.type !== 'chord' && s.slot === state.bufferedSlot);
-            if (match) {
-              attemptStepTo(match, false, events);
+            const nexts = getNextStones();
+            const chordNext = nexts.find(
+              (s) =>
+                s.type === 'chord' &&
+                s.chordSlot &&
+                (s.slot === state.bufferedSlot || s.chordSlot === state.bufferedSlot)
+            );
+            if (chordNext) {
+              state.chordHalfSlot = state.bufferedSlot;
+              state.chordTimer = 0.16;
+              events.push({ type: 'CHORD_PRIME', stoneId: chordNext.id, slot: state.bufferedSlot });
+            } else {
+              const match = nexts.find((s) => s.type !== 'chord' && s.slot === state.bufferedSlot);
+              if (match) {
+                attemptStepTo(match, false, events);
+              }
             }
           }
           state.bufferedSlot = null;
@@ -464,6 +526,21 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       }
 
       if (pressed.length === 0) return;
+
+      // Active 3-button Bridge sequence: finish Beats 2 & 3 across the slab before leaping to the next stone
+      if (cur?.type === 'bridge' && cur.sequenceSlots && state.bridgeProgress < 3) {
+        if (pressed.length >= 2) {
+          triggerWobble('mash', events, pressed[1]);
+          return;
+        }
+        const needed = cur.sequenceSlots[state.bridgeProgress];
+        if (pressed[0] === needed) {
+          advanceBridgeStep(cur, false, events);
+        } else {
+          triggerWobble('wrong_key', events, pressed[0]);
+        }
+        return;
+      }
 
       const nexts = getNextStones();
       const chordTarget = nexts.find((s) => s.type === 'chord' && s.chordSlot);
@@ -520,6 +597,31 @@ export function createGameEngine(config: EngineConfig): GameEngine {
       }
 
       state.wobbleTimer -= TUNING.DT;
+
+      // Wobbling mid-Bridge: pressing the current sequence slot cleanly saves and advances the bridge!
+      if (cur?.type === 'bridge' && cur.sequenceSlots && state.bridgeProgress < 3) {
+        if (pressed.length >= 2) {
+          triggerSplash('mash', events);
+          return;
+        }
+        if (pressed.length === 1) {
+          const needed = cur.sequenceSlots[state.bridgeProgress];
+          if (pressed[0] === needed) {
+            state.savedCount += 1;
+            state.score += TUNING.SCORE_COMPOSED;
+            events.push({ type: 'COMPOSED_SAVE', stoneId: cur.id });
+            advanceBridgeStep(cur, true, events);
+            return;
+          }
+          triggerSplash('mash', events);
+          return;
+        }
+        if (state.wobbleTimer <= 0) {
+          triggerSplash('wobble_timeout', events);
+        }
+        return;
+      }
+
       const nexts = getNextStones();
       const chordTarget = nexts.find((s) => s.type === 'chord' && s.chordSlot);
 

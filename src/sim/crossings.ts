@@ -167,35 +167,38 @@ function getEndlessPacing(index: number): {
   echoWeight: number;
   mistWeight: number;
   chordWeight: number;
+  bridgeWeight: number;
 } {
   // Tier 0 (0-24): Sunlit River — Stable + Sinkers + first Echo stones
   if (index < 10) {
-    return { sinkDuration: 1.35, sinkerWeight: 0.22, echoWeight: 0.0, mistWeight: 0.0, chordWeight: 0.0 };
+    return { sinkDuration: 1.35, sinkerWeight: 0.22, echoWeight: 0.0, mistWeight: 0.0, chordWeight: 0.0, bridgeWeight: 0.0 };
   }
   if (index < 25) {
-    return { sinkDuration: 1.22, sinkerWeight: 0.30, echoWeight: 0.16, mistWeight: 0.0, chordWeight: 0.0 };
+    return { sinkDuration: 1.22, sinkerWeight: 0.30, echoWeight: 0.16, mistWeight: 0.0, chordWeight: 0.0, bridgeWeight: 0.0 };
   }
-  // Tier 1 (25-49): Golden Rapids — Chasing Current + Sinkers + Echo + Mist + Chord (28+)
+  // Tier 1 (25-49): Golden Rapids — Chasing Current + Sinkers + Echo + Mist + Chord (28+) + Bridge (36+)
   if (index < 50) {
     return {
       sinkDuration: 1.08,
-      sinkerWeight: 0.30,
-      echoWeight: 0.18,
+      sinkerWeight: 0.28,
+      echoWeight: 0.16,
       mistWeight: 0.14,
-      chordWeight: index >= 28 ? 0.12 : 0.0,
+      chordWeight: index >= 28 ? 0.11 : 0.0,
+      bridgeWeight: index >= 36 ? 0.08 : 0.0,
     };
   }
-  // Tier 2 (50-74): Cloud Gorge — Floating sky-stones, faster Droppers + Mist + Echo + Chord
+  // Tier 2 (50-74): Cloud Gorge — Floating sky-stones, faster Droppers + Mist + Echo + Chord + Bridge
   if (index < 75) {
-    return { sinkDuration: 0.94, sinkerWeight: 0.34, echoWeight: 0.18, mistWeight: 0.18, chordWeight: 0.15 };
+    return { sinkDuration: 0.94, sinkerWeight: 0.32, echoWeight: 0.16, mistWeight: 0.16, chordWeight: 0.13, bridgeWeight: 0.10 };
   }
   // Tier 3 (75+): Twilight Summit — Peak pace
   return {
     sinkDuration: TUNING.SINK_TIME_ENDLESS_FLOOR,
-    sinkerWeight: 0.36,
-    echoWeight: 0.18,
-    mistWeight: 0.20,
-    chordWeight: 0.16,
+    sinkerWeight: 0.34,
+    echoWeight: 0.16,
+    mistWeight: 0.18,
+    chordWeight: 0.14,
+    bridgeWeight: 0.11,
   };
 }
 
@@ -250,34 +253,46 @@ export function generateCrossingGraph(
           echoWeight: cfg.echoWeight > 0 ? Math.min(0.26, cfg.echoWeight + stageHazardBoost * 0.5) : 0,
           mistWeight: cfg.mistWeight > 0 ? Math.min(0.26, cfg.mistWeight + stageHazardBoost * 0.5) : 0,
           chordWeight: 0,
+          bridgeWeight: 0,
         };
 
-    if (i > 0) {
-      const dz = 1.95 + geoRng.next() * 0.33;
-      const targetSide = i % 2 === 0 ? 1 : -1;
-      const lateralJitter = (0.45 + geoRng.next() * 0.65) * targetSide;
-      const nextX = Math.max(-1.45, Math.min(1.45, lateralJitter));
-      const dx = nextX - cursorX;
-      const maxDx = Math.sqrt(Math.max(0.25, 2.38 * 2.38 - dz * dz));
-      cursorX = cursorX + Math.max(-maxDx, Math.min(maxDx, dx));
-      cursorZ += dz;
-    } else {
-      cursorX = 0.35;
-    }
+    const prevType = i > 0 ? mainStones[i - 1].type : 'stable';
 
     let type: StoneType = 'stable';
     // Every 25th stone (Torii Milestone Gate) and first 2 stones are always Stable
     if (i >= 2 && (i + 1) % 25 !== 0) {
       const r = geoRng.next();
-      if (r < pacing.sinkerWeight) {
+      const c1 = pacing.sinkerWeight;
+      const c2 = c1 + pacing.echoWeight;
+      const c3 = c2 + pacing.mistWeight;
+      const c4 = c3 + pacing.chordWeight;
+      const c5 = c4 + pacing.bridgeWeight;
+      if (r < c1) {
         type = 'sinker';
-      } else if (r < pacing.sinkerWeight + pacing.echoWeight) {
+      } else if (r < c2) {
         type = 'echo';
-      } else if (r < pacing.sinkerWeight + pacing.echoWeight + pacing.mistWeight) {
+      } else if (r < c3) {
         type = 'mist';
-      } else if (mode !== 'twister' && r < pacing.sinkerWeight + pacing.echoWeight + pacing.mistWeight + pacing.chordWeight) {
+      } else if (mode !== 'twister' && r < c4) {
         type = 'chord';
+      } else if (mode !== 'twister' && prevType !== 'bridge' && prevType !== 'chord' && r < c5) {
+        type = 'bridge';
       }
+    }
+
+    if (i > 0) {
+      const extraBridgeZ = (type === 'bridge' ? 0.85 : 0) + (prevType === 'bridge' ? 0.85 : 0);
+      const dz = 1.95 + geoRng.next() * 0.33 + extraBridgeZ;
+      const targetSide = i % 2 === 0 ? 1 : -1;
+      const lateralJitter = (0.45 + geoRng.next() * 0.65) * targetSide;
+      const rawNextX = Math.max(-1.45, Math.min(1.45, lateralJitter));
+      const nextX = type === 'bridge' ? rawNextX * 0.45 : rawNextX;
+      const dx = nextX - cursorX;
+      const maxDx = Math.sqrt(Math.max(0.25, 2.38 * 2.38 - Math.min(2.28, dz) * Math.min(2.28, dz)));
+      cursorX = cursorX + Math.max(-maxDx, Math.min(maxDx, dx));
+      cursorZ += dz;
+    } else {
+      cursorX = 0.35;
     }
 
     let hasLantern = false;
@@ -306,7 +321,7 @@ export function generateCrossingGraph(
       isShortcut: false,
       nextIds: i < mainCount - 1 ? [i + 1] : [],
       sinkDuration: pacing.sinkDuration,
-      radius: type === 'chord' ? 0.78 : type === 'stable' ? 0.72 : 0.66,
+      radius: type === 'bridge' ? 0.86 : type === 'chord' ? 0.78 : type === 'stable' ? 0.72 : 0.66,
     });
   }
 
@@ -357,7 +372,17 @@ export function assignGlyphs(
       forbidden.add(mainStones[i - 1].slot);
     }
 
-    if (stone.type === 'chord' && mode !== 'twister') {
+    if (stone.type === 'bridge' && mode !== 'twister') {
+      // 3-beat alternating hand sequence (L -> R -> L or R -> L -> R) so it flows naturally on keyboard, gamepad, touch & Stride
+      const startLeft = stone.side === 'left';
+      const p0 = startLeft ? leftPool : rightPool;
+      const p1 = startLeft ? rightPool : leftPool;
+      const s0 = pickDifferent(stone.id, p0, forbidden);
+      const s1 = pickDifferent(stone.id + 1009, p1, new Set([s0]));
+      const s2 = pickDifferent(stone.id + 2027, p0, new Set([s0, s1]));
+      stone.slot = s0;
+      stone.sequenceSlots = [s0, s1, s2];
+    } else if (stone.type === 'chord' && mode !== 'twister') {
       // Chord stone always pairs 1 Left-hand slot + 1 Right-hand slot
       stone.slot = pickDifferent(stone.id, leftPool, forbidden);
       stone.chordSlot = pickDifferent(stone.id + 1009, rightPool, forbidden);

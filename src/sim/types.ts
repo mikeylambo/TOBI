@@ -2,7 +2,7 @@ export type GameMode = 'flow' | 'stride' | 'twister';
 
 export type CrossingId = 'endless' | 'daily' | 'ford' | 'spillway' | 'cloud';
 
-export type StoneType = 'stable' | 'sinker' | 'echo' | 'mist' | 'chord';
+export type StoneType = 'stable' | 'sinker' | 'echo' | 'mist' | 'chord' | 'bridge';
 
 export type HandSide = 'left' | 'right';
 
@@ -39,6 +39,7 @@ export interface StoneNode {
   side: HandSide;
   slot: LogicalSlot;
   chordSlot?: LogicalSlot;
+  sequenceSlots?: [LogicalSlot, LogicalSlot, LogicalSlot];
   hasLantern?: boolean;
   isShortcut: boolean;
   nextIds: number[];
@@ -78,6 +79,7 @@ export type SimEvent =
   | { type: 'LAND'; stoneId: number; stoneType: StoneType; flowMultiplier: number; isShortcut: boolean }
   | { type: 'ECHO_BOUNCE'; stoneId: number }
   | { type: 'CHORD_PRIME'; stoneId: number; slot: LogicalSlot }
+  | { type: 'BRIDGE_STEP'; stoneId: number; stepIndex: 1 | 2 | 3; x: number; y: number; z: number }
   | { type: 'LANTERN_COLLECT'; stoneId: number; bonus: number; x: number; y: number; z: number }
   | { type: 'SURGE_START' }
   | { type: 'SURGE_END' }
@@ -122,6 +124,8 @@ export interface GameState {
   echoRemaining: number;
   chordHalfSlot: LogicalSlot | null;
   chordTimer: number;
+  bridgeProgress: number;
+  bridgeCleared: number;
   currentActive: boolean;
   currentZ: number;
   activeLanternStoneId: number | null;

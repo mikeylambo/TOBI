@@ -370,6 +370,15 @@ export function createAudioEngine(): AudioEngine {
       } else if (ev.type === 'CHORD_PRIME') {
         playFilteredNoise(ctx, 0.02, 2100, 0.12, 'bandpass', 2.2);
         playTone(ctx, 440.0, 0.1, 'triangle', 0.14, undefined, 0, 0.003);
+      } else if (ev.type === 'BRIDGE_STEP') {
+        // Rising 3-note pentatonic sprint riff across the long Bridge slab
+        const riffNotes = [PENTATONIC_HZ[0], PENTATONIC_HZ[2], PENTATONIC_HZ[4] * 2];
+        const hz = riffNotes[ev.stepIndex - 1] ?? PENTATONIC_HZ[0];
+        playFilteredNoise(ctx, 0.026, 1600 + ev.stepIndex * 320, 0.12, 'bandpass', 1.8);
+        playTone(ctx, hz, 0.22, 'triangle', 0.15, undefined, 0, 0.003);
+        if (ev.stepIndex === 3) {
+          playTone(ctx, hz * 1.5, 0.3, 'sine', 0.11, undefined, 0.035, 0.006);
+        }
       } else if (ev.type === 'LANTERN_COLLECT') {
         playTone(ctx, 587.33, 0.24, 'triangle', 0.2, undefined, 0, 0.005);
         playTone(ctx, 880.0, 0.3, 'sine', 0.18, undefined, 0.045, 0.006);
