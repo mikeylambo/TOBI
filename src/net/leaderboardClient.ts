@@ -23,6 +23,13 @@ export interface DailySubmitResponse {
   offline?: boolean;
 }
 
+function isPlayablesEnv(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { ytgame?: { IN_PLAYABLES_ENV?: boolean } }).ytgame?.IN_PLAYABLES_ENV)
+  );
+}
+
 function getEndpoint(): string {
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
@@ -50,6 +57,9 @@ export async function fetchDailyLeaderboard(
   date: string,
   mode: GameMode
 ): Promise<DailyLeaderboardResponse> {
+  if (isPlayablesEnv()) {
+    return { date, mode, persistent: false, entries: [], offline: true };
+  }
   const key = `${date}:${mode}`;
   const cached = boardCache.get(key);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -82,6 +92,9 @@ export async function submitDailyScore(payload: {
   score: number;
   milestones: number;
 }): Promise<DailySubmitResponse> {
+  if (isPlayablesEnv()) {
+    return { ok: false, rank: null, entries: [], offline: true };
+  }
   try {
     const res = await fetchWithTimeout(getEndpoint(), {
       method: 'POST',
