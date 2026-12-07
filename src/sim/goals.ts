@@ -1,4 +1,4 @@
-import type { GameState } from './types';
+import type { GameState } from './types.js';
 
 export type ScarfPaletteId = 'vermilion' | 'jade' | 'sakura' | 'gold' | 'violet';
 

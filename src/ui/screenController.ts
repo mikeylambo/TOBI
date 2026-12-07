@@ -21,6 +21,7 @@ import type {
   SimEvent,
   StandardSlot,
 } from '../sim/types';
+import type { RunLog } from '../sim/replay';
 import { getBestOverallStones, type SaveData, type SaveSettings } from '../persistence/saveStore';
 
 export type ScreenName =
@@ -47,6 +48,7 @@ export interface ScreenCallbacks {
   onSetPlayerName(name: string): void;
   onSelectScarf(scarf: ScarfPaletteId): void;
   onUserGesture(): void;
+  getRunLog(): RunLog;
 }
 
 export interface RunSummaryMeta {
@@ -157,12 +159,14 @@ export function createScreenController(
   let lbLoadedKey = '';
   let lbSubmittedRank: number | null = null;
   let lbSubmitting = false;
+  let lbRejected = false;
   let lbMode: GameMode = 'flow';
   let resultsAnimated = false;
   let draftPlayerName: string | null = null;
 
   const renderLbRowsMarkup = (playerName: string, limit: number, emptyMsg: string): string => {
     if (lbLoading) return `<div class="tobi-lb-empty">Loading today’s standings…</div>`;
+    if (lbRejected) return `<div class="tobi-lb-empty">This run couldn’t be verified, so it wasn’t posted.</div>`;
     if (lbOffline) return `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`;
     if (lbEntries.length === 0) return `<div class="tobi-lb-empty">${emptyMsg}</div>`;
     return lbEntries
@@ -695,14 +699,18 @@ export function createScreenController(
             stones,
             score,
             milestones,
+            chaosKeys: state.chaosKeys,
+            replay: callbacks.getRunLog(),
           }).then((res) => {
             lbSubmitting = false;
             if (res.ok) {
               lbEntries = res.entries;
               lbSubmittedRank = res.rank ?? 1;
               lbOffline = false;
+              lbRejected = false;
             } else {
               lbOffline = Boolean(res.offline);
+              lbRejected = Boolean(res.rejected);
             }
             lastRenderedKey = '';
           });
@@ -1375,6 +1383,7 @@ export function createScreenController(
     setRunSummary: (summary) => {
       runSummary = summary;
       lbSubmittedRank = null;
+      lbRejected = false;
       lbSubmitting = false;
       lbLoadedKey = '';
       resultsAnimated = false;

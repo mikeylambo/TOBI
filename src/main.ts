@@ -3,11 +3,13 @@ import { bootProceduralVisualManifest } from './art/procedural/visualManifest';
 import { createAudioEngine } from './audio/audioEngine';
 import { triggerHaptics } from './audio/haptics';
 import { fetchDailyLeaderboard } from './net/leaderboardClient';
+import { sendRunTelemetry } from './net/telemetry';
 import { createInputManager } from './input/inputManager';
 import { createSaveStore } from './persistence/saveStore';
 import { createSceneRenderer } from './render/sceneRenderer';
 import { CROSSING_CONFIGS, getDailyDateKey, getDailySeed } from './sim/crossings';
 import { createGameEngine } from './sim/engine';
+import { createRunRecorder, type RunLog } from './sim/replay';
 import { getActiveGoals } from './sim/goals';
 import { TUNING } from './sim/tuning';
 import type { CrossingId, GameMode, GameState, InputFrame, LogicalSlot, SimEvent } from './sim/types';
@@ -81,6 +83,8 @@ let engine = createGameEngine({
   chaosKeys: initialChaos,
   extendedWobble: saveData.settings.extendedWobble,
 });
+// Records every sim tick's input so Daily scores can be re-simulated and verified server-side
+let runRecorder = createRunRecorder();
 renderer.syncCrossing(engine.getState().graph, initialCrossing);
 renderer.setScarfPalette(saveData.selectedScarf);
 
@@ -108,6 +112,7 @@ const startRun = (
   runStartPbStones = getPbStoneFor(crossingId, mode, activeDailyDateKey);
   runUsedExtendedWobble = saveData.settings.extendedWobble;
   inputManager.setOptions({ chaosKeys });
+  runRecorder = createRunRecorder();
   engine = createGameEngine({
     crossingId,
     stage,
@@ -157,6 +162,20 @@ const recordEndlessProgress = (st: Readonly<GameState>): void => {
   }
 };
 
+const sendRunEndTelemetry = (ev: 'end' | 'clear', reason: string): void => {
+  const st = engine.getState();
+  const stone = st.currentStoneId === null ? null : st.graph.stones.find((n) => n.id === st.currentStoneId);
+  sendRunTelemetry({
+    c: st.crossingId,
+    st: st.stage,
+    m: st.mode,
+    ev,
+    at: st.stonesCrossed,
+    ty: stone?.type ?? 'bank',
+    r: reason,
+  });
+};
+
 const pauseActiveRun = (): void => {
   engine.setPaused(true);
   audio.setSuspended(true);
@@ -180,6 +199,7 @@ const screenController = createScreenController(uiRoot, {
   onNextStage: () => advanceToNextStage(),
   onPause: () => pauseActiveRun(),
   onResume: () => {
+    if (engine.getState().paused) runRecorder.markResume();
     engine.setPaused(false);
     audio.setSuspended(false);
     screenController.setScreen('playing');
@@ -213,6 +233,7 @@ const screenController = createScreenController(uiRoot, {
     renderer.setScarfPalette(scarf);
   },
   onUserGesture: () => audio.unlock(),
+  getRunLog: (): RunLog => runRecorder.getLog(),
 });
 
 screenController.setSelection(initialMode, initialCrossing, initialStage, initialChaos);
@@ -299,7 +320,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
     if (frame.pausePressed || frame.controllerDisconnected) {
       pauseActiveRun();
     } else {
-      events = engine.step(frame);
+      events = runRecorder.step(engine, frame);
       audio.handleEvents(events, engine.getState());
       triggerHaptics(events, saveData.settings.hapticsEnabled);
 
@@ -330,6 +351,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         } else if (ev.type === 'SPLASH') {
           // Score earned after the last landing (Bridge beats, Echo bounce, composed saves) must persist too
           recordEndlessProgress(engine.getState());
+          sendRunEndTelemetry('end', ev.reason);
         } else if (ev.type === 'ECHO_BOUNCE' && !saveData.onboarding.seenEcho) {
           saveData = saveStore.markOnboarding('seenEcho');
         } else if (ev.type === 'BRIDGE_STEP' && ev.stepIndex === 3 && !saveData.onboarding.seenBridge) {
@@ -337,6 +359,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
         } else if (ev.type === 'COMPOSED_SAVE' && !saveData.onboarding.recoveredWobble) {
           saveData = saveStore.markOnboarding('recoveredWobble');
         } else if (ev.type === 'CROSSING_CLEAR') {
+          sendRunEndTelemetry('clear', 'none');
           const st = engine.getState();
           if (st.crossingId !== 'endless' && st.crossingId !== 'daily') {
             saveData = saveStore.recordCrossingClear(st.crossingId, st.mode, {
@@ -396,6 +419,7 @@ declare global {
       getState(): Readonly<GameState>;
       getScreen(): ScreenName;
       getGlyph(slot: LogicalSlot): string;
+      getRunLog(): RunLog;
       selectRun(mode: GameMode, crossingId: CrossingId, seed?: number, chaosKeys?: boolean): void;
       step(frames: number): void;
     };
@@ -406,6 +430,7 @@ window.__GAME = {
   getState: () => engine.getState(),
   getScreen: () => screenController.getScreen(),
   getGlyph: (slot) => inputManager.getGlyphLabel(slot),
+  getRunLog: () => runRecorder.getLog(),
   selectRun: (mode, crossingId, seed, chaosKeys = false) =>
     startRun(mode, crossingId, 1, chaosKeys, seed),
   step: (frames: number) => {

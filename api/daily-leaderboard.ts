@@ -1,3 +1,6 @@
+import { getDailySeed } from '../src/sim/crossings.js';
+import { replayRun } from '../src/sim/replay.js';
+
 export interface DailyLeaderboardEntry {
   name: string;
   stones: number;
@@ -11,6 +14,7 @@ type ValidMode = 'flow' | 'stride' | 'twister';
 const VALID_MODES = new Set<string>(['flow', 'stride', 'twister']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ENTRIES = 10;
+const MAX_BODY_BYTES = 512 * 1024;
 const TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
 
 // Warm in-memory fallback when Upstash Redis env vars are not yet provisioned
@@ -155,6 +159,10 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const declaredLength = Number(request.headers.get('content-length') ?? 0);
+  if (declaredLength > MAX_BODY_BYTES) {
+    return jsonResponse({ error: 'Payload too large' }, 413);
+  }
   let payload: Record<string, unknown>;
   try {
     payload = (await request.json()) as Record<string, unknown>;
@@ -168,12 +176,22 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ error: 'Invalid date or mode' }, 400);
   }
 
-  const stones = Math.floor(Number(payload.stones) || 0);
-  const score = Math.floor(Number(payload.score) || 0);
-  const milestones = Math.floor(Number(payload.milestones) || 0);
-  if (stones < 1 || stones > 2000 || score < 0 || score > 5_000_000 || milestones < 0 || milestones > 100) {
-    return jsonResponse({ error: 'Score out of bounds' }, 400);
+  // Only today's board (±1 day for time zones) accepts posts
+  const dayMs = 86_400_000;
+  const postedDay = Date.parse(`${date}T12:00:00Z`);
+  if (!Number.isFinite(postedDay) || Math.abs(postedDay - Date.now()) > dayMs * 1.5) {
+    return jsonResponse({ error: 'Daily date is not open' }, 400);
   }
+
+  // Verify by re-simulating the recorded run: the board stores what the sim produces, never the claimed numbers
+  const replay = replayRun(
+    { crossingId: 'daily', mode: mode as ValidMode, seed: getDailySeed(date), chaosKeys: payload.chaosKeys === true },
+    payload.replay
+  );
+  if (!replay.ok || replay.stones < 1) {
+    return jsonResponse({ error: 'Run could not be verified' }, 422);
+  }
+  const { stones, score, milestones } = replay;
 
   const entry: DailyLeaderboardEntry = {
     name: sanitizeName(payload.name),
