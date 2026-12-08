@@ -4,8 +4,8 @@ import {
   generateCrossingGraph,
   getSlotSide,
   isLeapGap,
-} from './crossings';
-import { TUNING } from './tuning';
+} from './crossings.js';
+import { TUNING } from './tuning.js';
 import type {
   CrossingId,
   GameMode,
@@ -14,7 +14,7 @@ import type {
   LogicalSlot,
   SimEvent,
   StoneNode,
-} from './types';
+} from './types.js';
 
 export interface EngineConfig {
   crossingId: CrossingId;
