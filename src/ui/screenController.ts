@@ -1,7 +1,6 @@
 import { CROSSING_CONFIGS, getDailyDateKey } from '../sim/crossings';
 import {
   getActiveGoals,
-  getRunnerRank,
   SCARF_PALETTES,
   type ScarfPaletteId,
 } from '../sim/goals';
@@ -22,6 +21,7 @@ import type {
   SimEvent,
   StandardSlot,
 } from '../sim/types';
+import type { RunLog } from '../sim/replay';
 import { getBestOverallStones, type SaveData, type SaveSettings } from '../persistence/saveStore';
 
 export type ScreenName =
@@ -48,6 +48,7 @@ export interface ScreenCallbacks {
   onSetPlayerName(name: string): void;
   onSelectScarf(scarf: ScarfPaletteId): void;
   onUserGesture(): void;
+  getRunLog(): RunLog;
 }
 
 export interface RunSummaryMeta {
@@ -105,10 +106,11 @@ const BIOME_ACCENTS: Record<CrossingId, string> = {
   cloud: '#e06238',
 };
 
+const ICON_SHARE_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
+const ICON_MENU_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`;
 const ICON_PAUSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.6" height="11" rx="1.4"/><rect x="9.4" y="2.5" width="3.6" height="11" rx="1.4"/></svg>`;
 const ICON_LOCK_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.8"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`;
 const ICON_TROPHY_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5h7v4a3.5 3.5 0 0 1-7 0v-4Z"/><path d="M4.5 4H2.5a1.5 1.5 0 0 0 0 3h2M11.5 4h2a1.5 1.5 0 0 1 0 3h-2M8 10v3M5.5 13.5h5"/></svg>`;
-const ICON_TORII_SVG = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="#d94832" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 5.5h15M4 9h12M6.5 5.5V17M13.5 5.5V17"/></svg>`;
 
 const WORDMARK_EMBLEM_SVG = `
   <svg width="44" height="44" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -158,12 +160,14 @@ export function createScreenController(
   let lbLoadedKey = '';
   let lbSubmittedRank: number | null = null;
   let lbSubmitting = false;
+  let lbRejected = false;
   let lbMode: GameMode = 'flow';
   let resultsAnimated = false;
   let draftPlayerName: string | null = null;
 
   const renderLbRowsMarkup = (playerName: string, limit: number, emptyMsg: string): string => {
     if (lbLoading) return `<div class="tobi-lb-empty">Loading today’s standings…</div>`;
+    if (lbRejected) return `<div class="tobi-lb-empty">This run couldn’t be verified, so it wasn’t posted.</div>`;
     if (lbOffline) return `<div class="tobi-lb-empty">Leaderboard unavailable offline.</div>`;
     if (lbEntries.length === 0) return `<div class="tobi-lb-empty">${emptyMsg}</div>`;
     return lbEntries
@@ -343,37 +347,10 @@ export function createScreenController(
 
       const stagePickerHtml = '';
 
-      const bestStones = getBestOverallStones(save);
-      const goalsDone = save.completedGoalIds.length;
-      const rankTitle = getRunnerRank(goalsDone);
       const nextGoal = getActiveGoals(save.completedGoalIds)[0];
-
-      const scarfSwatchesHtml = SCARF_PALETTES.map((pal) => {
-        const unlocked = pal.isUnlocked(bestStones, goalsDone);
-        const active = save.selectedScarf === pal.id;
-        return `<button class="tobi-swatch ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-scarf="${pal.id}" style="--swatch:${pal.cssColor}" ${unlocked ? '' : 'disabled'} title="${pal.name} (${unlocked ? 'Unlocked' : pal.unlockHint})">${unlocked ? '' : ICON_LOCK_SVG}</button>`;
-      }).join('');
-
-      const rankScarfRowHtml = `
-        <div class="tobi-meta-strip">
-          <div class="tobi-rank-pill"><strong>${rankTitle}</strong> · ${nextGoal ? nextGoal.label : 'All goals complete!'}</div>
-          <div class="tobi-swatch-wrap">
-            <span class="tobi-swatch-lbl">SCARF</span>
-            <div class="tobi-swatch-row" aria-label="Scarf Color">${scarfSwatchesHtml}</div>
-          </div>
-        </div>
-      `;
-
-      const touch = isTouchDevice();
-      const chaosBtn = touch
-        ? ''
-        : save.chaosKeysUnlocked
-          ? `<button class="tobi-btn ${selectedChaos ? 'active' : 'secondary'}" id="btn-chaos">
-               Full Keyboard Mode: ${selectedChaos ? 'ON' : 'OFF'}
-             </button>`
-          : `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;padding:7px 14px;font-size:11px;" title="Reach 30 stones in Endless or Daily to unlock">
-               ${ICON_LOCK_SVG} Full Keyboard (30)
-             </button>`;
+      const nextGoalHtml = nextGoal
+        ? `<div class="tobi-next-goal">Next goal · <strong>${nextGoal.short}</strong></div>`
+        : '';
 
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="hub">
@@ -390,8 +367,7 @@ export function createScreenController(
             <div class="tobi-mode-desc">${MODE_LABELS[selectedMode].desc}</div>
             <div class="tobi-grid">${crossingCards}</div>
             ${stagePickerHtml}
-            ${rankScarfRowHtml}
-            ${chaosBtn}
+            ${nextGoalHtml}
             <div class="tobi-row" style="margin-top:16px;">
               <button class="tobi-btn primary-glow" id="btn-start">START</button>
               ${selectedCrossing === 'daily' && !isPlayablesEnv() ? `<button class="tobi-btn secondary" id="btn-daily-lb">${ICON_TROPHY_SVG} BOARD</button>` : ''}
@@ -401,13 +377,6 @@ export function createScreenController(
         </div>
       `;
 
-      root.querySelectorAll<HTMLButtonElement>('[data-scarf]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          callbacks.onUserGesture();
-          callbacks.onSelectScarf(btn.dataset.scarf as ScarfPaletteId);
-          lastRenderedKey = '';
-        });
-      });
 
       root.querySelector('#btn-back-title')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -438,11 +407,6 @@ export function createScreenController(
           selectedStage = Number(btn.dataset.stage) || 1;
           lastRenderedKey = '';
         });
-      });
-      root.querySelector('#btn-chaos')?.addEventListener('click', () => {
-        callbacks.onUserGesture();
-        selectedChaos = !selectedChaos;
-        lastRenderedKey = '';
       });
       root.querySelector('#btn-start')?.addEventListener('click', () => {
         callbacks.onUserGesture();
@@ -555,14 +519,6 @@ export function createScreenController(
             </div>`
           : '';
 
-        const biomeName =
-          stones >= 75
-            ? 'Twilight Summit'
-            : stones >= 50
-              ? 'Cloud Gorge'
-              : stones >= 25
-                ? 'Golden Rapids'
-                : 'Sunlit River';
         const biomeColor =
           stones >= 75
             ? '#7c3aed'
@@ -573,32 +529,27 @@ export function createScreenController(
                 : '#137a8c';
         const nextGateIn = 25 - (stones % 25);
         const gatePct = Math.round(((stones % 25) / 25) * 100);
-        const milestoneBarHtml = !save.twisterUnlocked && stones < 100
-          ? `<div class="tobi-res-goal">
-               <div class="tobi-res-goal-row">
-                 <span>Next Torii Gate in <strong>${nextGateIn}</strong></span>
-                 <span>Twister ${Math.min(100, stones)}/100</span>
-               </div>
-               <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
-             </div>`
-          : `<div class="tobi-res-goal">
-               <div class="tobi-res-goal-row">
-                 <span>Next Torii Gate in <strong>${nextGateIn}</strong> stones</span>
-                 <span>Best Streak <strong>${bestStreak}</strong></span>
-               </div>
-               <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, gatePct)}%;background:${biomeColor}"></div></div>
+        // One goal only: whichever is closer — the next Torii Gate, or unlocking Twister (100 stones)
+        const twisterIn = 100 - stones;
+        const showTwister = !save.twisterUnlocked && twisterIn > 0 && twisterIn <= nextGateIn;
+        const goalText = showTwister
+          ? `Twister unlocks in <strong>${twisterIn}</strong> stones`
+          : `Next Torii Gate in <strong>${nextGateIn}</strong> stones`;
+        const goalPct = showTwister ? stones : gatePct;
+        const milestoneBarHtml = `<div class="tobi-res-goal">
+               <div class="tobi-res-goal-row"><span>${goalText}</span></div>
+               <div class="tobi-res-goal-track"><div class="tobi-res-goal-fill" style="width:${Math.max(4, goalPct)}%;background:${biomeColor}"></div></div>
              </div>`;
 
         const goalUnlockHtml =
           runSummary?.completedGoalLabels && runSummary.completedGoalLabels.length > 0
-            ? `<div class="tobi-goal-banner">GOAL COMPLETE · ${runSummary.completedGoalLabels[0]}</div>`
+            ? `<div class="tobi-goal-banner">✓ ${runSummary.completedGoalLabels[0]}</div>`
             : '';
 
         root.innerHTML = `
           <div class="tobi-overlay" data-screen="results">
             <div class="tobi-card tobi-results-card ${isNewBest ? 'is-pb' : ''}" style="max-width:480px;">
               <div class="tobi-res-top-badges">
-                <span class="tobi-badge" style="background:${biomeColor}">${biomeName}</span>
                 <span class="tobi-tagline" style="margin:0;">${cfg.name}${dateLabel} · ${MODE_LABELS[state.mode].title}</span>
               </div>
               <h2 class="tobi-res-heading ${isNewBest ? 'pb-shimmer' : ''}">
@@ -611,10 +562,6 @@ export function createScreenController(
                   <div class="tobi-stat-lbl">STONES</div>
                 </div>
                 <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:1">
-                  <div class="tobi-stat-val" style="display:inline-flex;align-items:center;gap:4px;">${ICON_TORII_SVG}<span>×${milestones}</span></div>
-                  <div class="tobi-stat-lbl">TORII GATES</div>
-                </div>
-                <div class="tobi-stat-tile ${resultsAnimated ? 'no-anim' : ''}" style="--stagger:2">
                   <div class="tobi-stat-val" data-count-to="${score}">${resultsAnimated ? score.toLocaleString() : '0'}</div>
                   <div class="tobi-stat-lbl">SCORE</div>
                 </div>
@@ -623,8 +570,8 @@ export function createScreenController(
               ${dailyBoardHtml}
               <div class="tobi-row" style="margin-top:10px;">
                 <button class="tobi-btn primary-glow" id="btn-retry-res">PLAY AGAIN</button>
-                ${inPlayables ? '' : `<button class="tobi-btn secondary" id="btn-share-res">SHARE</button>`}
-                <button class="tobi-btn secondary" id="btn-hub-res">MENU</button>
+                ${inPlayables ? '' : `<button class="tobi-btn secondary tobi-icon-btn" id="btn-share-res" aria-label="Share" title="Share">${ICON_SHARE_SVG}</button>`}
+                <button class="tobi-btn secondary tobi-icon-btn" id="btn-hub-res" aria-label="Menu" title="Menu">${ICON_MENU_SVG}</button>
               </div>
               <textarea class="tobi-share-fallback" id="share-fallback" readonly style="display:none;"></textarea>
             </div>
@@ -698,14 +645,18 @@ export function createScreenController(
             stones,
             score,
             milestones,
+            chaosKeys: state.chaosKeys,
+            replay: callbacks.getRunLog(),
           }).then((res) => {
             lbSubmitting = false;
             if (res.ok) {
               lbEntries = res.entries;
               lbSubmittedRank = res.rank ?? 1;
               lbOffline = false;
+              lbRejected = false;
             } else {
               lbOffline = Boolean(res.offline);
+              lbRejected = Boolean(res.rejected);
             }
             lastRenderedKey = '';
           });
@@ -745,6 +696,23 @@ export function createScreenController(
     if (screen === 'settings') {
       const s = save.settings;
       const touch = isTouchDevice();
+      const bestStones = getBestOverallStones(save);
+      const goalsDone = save.completedGoalIds.length;
+      const scarfSwatchesHtml = SCARF_PALETTES.map((pal) => {
+        const unlocked = pal.isUnlocked(bestStones, goalsDone);
+        const active = save.selectedScarf === pal.id;
+        return `<button class="tobi-swatch ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-scarf="${pal.id}" style="--swatch:${pal.cssColor}" ${unlocked ? '' : 'disabled'} title="${pal.name} (${unlocked ? 'Unlocked' : pal.unlockHint})" aria-label="${pal.name}">${unlocked ? '' : ICON_LOCK_SVG}</button>`;
+      }).join('');
+      const keyboardRowHtml = touch
+        ? ''
+        : `<div class="tobi-setting-row">
+             <span>Full Keyboard Mode</span>
+             ${
+               save.chaosKeysUnlocked
+                 ? `<button class="tobi-btn secondary" id="btn-chaos">${selectedChaos ? 'ON' : 'OFF'}</button>`
+                 : `<button class="tobi-btn secondary" disabled style="opacity:0.55;cursor:not-allowed;" title="Reach 30 stones in Endless or Daily to unlock">${ICON_LOCK_SVG} 30 stones</button>`
+             }
+           </div>`;
       root.innerHTML = `
         <div class="tobi-overlay" data-screen="settings">
           <div class="tobi-card" style="max-width:480px;text-align:left;">
@@ -781,6 +749,11 @@ export function createScreenController(
                   </div>`
                 : ''
             }
+            ${keyboardRowHtml}
+            <div class="tobi-setting-row">
+              <span>Scarf</span>
+              <div class="tobi-swatch-row" aria-label="Scarf Color">${scarfSwatchesHtml}</div>
+            </div>
             <div class="tobi-row" style="margin-top:18px;">
               <button class="tobi-btn primary-glow" id="btn-back-hub">DONE</button>
             </div>
@@ -812,6 +785,18 @@ export function createScreenController(
         callbacks.onUpdateSettings({
           gamepadLeftLayout: s.gamepadLeftLayout === 'dpad' ? 'shoulders' : 'dpad',
         });
+        lastRenderedKey = '';
+      });
+      root.querySelectorAll<HTMLButtonElement>('[data-scarf]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          callbacks.onUserGesture();
+          callbacks.onSelectScarf(btn.dataset.scarf as ScarfPaletteId);
+          lastRenderedKey = '';
+        });
+      });
+      root.querySelector('#btn-chaos')?.addEventListener('click', () => {
+        callbacks.onUserGesture();
+        selectedChaos = !selectedChaos;
         lastRenderedKey = '';
       });
       root.querySelector('#btn-back-hub')?.addEventListener('click', () => closeSettings());
@@ -1378,6 +1363,7 @@ export function createScreenController(
     setRunSummary: (summary) => {
       runSummary = summary;
       lbSubmittedRank = null;
+      lbRejected = false;
       lbSubmitting = false;
       lbLoadedKey = '';
       resultsAnimated = false;

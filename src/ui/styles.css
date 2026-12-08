@@ -835,7 +835,7 @@
 
 .tobi-res-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -1056,4 +1056,26 @@
 
 .tobi-stat-val { font-size: 15px; }
   .tobi-res-goal { padding: 5px 10px; margin-bottom: 6px; }
+}
+
+/* Results: Share / Menu as compact icon buttons so PLAY AGAIN leads */
+.tobi-btn.tobi-icon-btn {
+  padding: 0;
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Hub: single next-goal line (ranks removed) */
+.tobi-next-goal {
+  margin: 12px auto 0;
+  font-size: 12px;
+  color: #57606a;
+  text-align: center;
+}
+.tobi-next-goal strong {
+  color: #137a8c;
 }

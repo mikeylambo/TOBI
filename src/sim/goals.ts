@@ -1,4 +1,4 @@
-import type { GameState } from './types';
+import type { GameState } from './types.js';
 
 export type ScarfPaletteId = 'vermilion' | 'jade' | 'sakura' | 'gold' | 'violet';
 
@@ -67,6 +67,8 @@ export function getScarfPalette(id: ScarfPaletteId): ScarfPalette {
 export interface RunGoalDef {
   id: string;
   label: string;
+  /** Compact form for the Results banner, e.g. '12 clean stones'. */
+  short: string;
   check(state: Readonly<GameState>): boolean;
 }
 
@@ -74,72 +76,76 @@ export const RUN_GOALS: readonly RunGoalDef[] = [
   {
     id: 'clean_12',
     label: 'Cross 12 stones without wobbling',
+    short: '12 clean stones',
     check: (s) => s.maxCleanStreak >= 12,
   },
   {
     id: 'gate_1',
     label: 'Pass Torii Gate 1 (25 stones)',
+    short: 'Torii Gate 1',
     check: (s) => s.stonesCrossed >= 25,
   },
   {
     id: 'lantern_1',
     label: 'Catch a Fading Golden Lantern',
+    short: 'Golden Lantern',
     check: (s) => s.lanternsCollected >= 1,
   },
   {
     id: 'echo_3',
     label: 'Clear 3 Echo (×2) stones in one run',
+    short: '3 Echo stones',
     check: (s) => s.echoCleared >= 3,
   },
   {
     id: 'save_2',
     label: 'Land 2 Composed Saves in one run',
+    short: '2 Composed Saves',
     check: (s) => s.savedCount >= 2,
   },
   {
     id: 'flow_4',
     label: 'Chain 18 clean stones without wobbling',
+    short: '18 clean stones',
     check: (s) => s.maxCleanStreak >= 18,
   },
   {
     id: 'chord_2',
     label: 'Land 2 Chord stones in one run',
+    short: '2 Chord stones',
     check: (s) => s.chordCleared >= 2,
   },
   {
     id: 'stride_20',
     label: 'Cross 20 stones in Stride mode',
+    short: '20 Stride stones',
     check: (s) => s.mode === 'stride' && s.stonesCrossed >= 20,
   },
   {
     id: 'gate_2',
     label: 'Reach Cloud Gorge (50 stones)',
+    short: 'Cloud Gorge',
     check: (s) => s.stonesCrossed >= 50,
   },
   {
     id: 'lantern_2',
     label: 'Catch 2 Golden Lanterns in one run',
+    short: '2 Golden Lanterns',
     check: (s) => s.lanternsCollected >= 2,
   },
   {
     id: 'surge_1',
     label: 'Ignite Spirit Surge (15 clean stones)',
+    short: 'Spirit Surge',
     check: (s) => s.triggeredSurge,
   },
   {
     id: 'clean_25',
     label: 'Cross 25 stones without wobbling',
+    short: '25 clean stones',
     check: (s) => s.maxCleanStreak >= 25,
   },
 ];
-
-export function getRunnerRank(goalsCompleted: number): string {
-  if (goalsCompleted >= 12) return 'Skywalker';
-  if (goalsCompleted >= 8) return 'Windrunner';
-  if (goalsCompleted >= 5) return 'Rapids Runner';
-  if (goalsCompleted >= 2) return 'Strider';
-  return 'Drifter';
-}
 
 export function getActiveGoals(completedIds: string[]): RunGoalDef[] {
   const done = new Set(completedIds);

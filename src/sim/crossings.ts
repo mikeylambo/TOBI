@@ -1,5 +1,5 @@
-import { createRng } from './rng';
-import { TUNING } from './tuning';
+import { createRng } from './rng.js';
+import { TUNING } from './tuning.js';
 import type {
   ChaosSlot,
   CrossingGraph,
@@ -10,7 +10,7 @@ import type {
   StandardSlot,
   StoneNode,
   StoneType,
-} from './types';
+} from './types.js';
 
 export interface CrossingConfig {
   id: CrossingId;

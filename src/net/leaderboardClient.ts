@@ -1,4 +1,5 @@
 import type { GameMode } from '../sim/types';
+import type { RunLog } from '../sim/replay';
 
 export interface DailyLeaderboardEntry {
   name: string;
@@ -21,6 +22,8 @@ export interface DailySubmitResponse {
   rank: number | null;
   entries: DailyLeaderboardEntry[];
   offline?: boolean;
+  /** Server re-simulated the run and could not verify it (HTTP 422). */
+  rejected?: boolean;
 }
 
 export function isPlayablesEnv(): boolean {
@@ -91,6 +94,8 @@ export async function submitDailyScore(payload: {
   stones: number;
   score: number;
   milestones: number;
+  chaosKeys: boolean;
+  replay: RunLog;
 }): Promise<DailySubmitResponse> {
   if (isPlayablesEnv()) {
     return { ok: false, rank: null, entries: [], offline: true };
@@ -101,6 +106,7 @@ export async function submitDailyScore(payload: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (res.status === 422) return { ok: false, rank: null, entries: [], rejected: true };
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as DailySubmitResponse;
     const out: DailySubmitResponse = {
