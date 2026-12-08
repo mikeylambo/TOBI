@@ -52,6 +52,9 @@ interface StoneVisual {
   lastGlyphKey: string;
   lastGlyphKey2: string;
   lastGlyphKey3: string;
+  /** Bridge only: floating, never-occluded row of the 3 sequence glyphs shown while standing on the slab. */
+  bridgeRibbon: THREE.Sprite[] | null;
+  lastRibbonKey: string;
 }
 
 interface ExpandingRing {
@@ -1163,6 +1166,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
 
     let glyphMesh2: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
     let glyphMesh3: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+    let bridgeRibbon: THREE.Sprite[] | null = null;
     if (isChord) {
       const glyphGeo2 = new THREE.PlaneGeometry(glyphSize, glyphSize);
       glyphGeo2.rotateX(-Math.PI / 2);
@@ -1197,6 +1201,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       };
       glyphMesh2 = makeBridgeGlyph(0);
       glyphMesh3 = makeBridgeGlyph(0.82);
+
+      // Tobi stands on (and in front of) the slab glyphs mid-sequence, hiding beats 2 & 3 from the
+      // 3/4 camera. Mirror the sequence in a floating row above the far end of the slab, drawn on top.
+      // Group is rotated like the glyph decals (+PI on Y), so local +x reads right-to-left on screen
+      bridgeRibbon = [0.62, 0, -0.62].map((x) => {
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: getGlyphTexture('?', 'neutral'),
+            transparent: true,
+            depthTest: false,
+            depthWrite: false,
+          })
+        );
+        sprite.position.set(x, 1.0, 0.7);
+        sprite.scale.setScalar(0.56);
+        sprite.renderOrder = 20;
+        sprite.visible = false;
+        group.add(sprite);
+        return sprite;
+      });
     }
 
     stonesGroup.add(group);
@@ -1216,6 +1240,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       lastGlyphKey: '',
       lastGlyphKey2: '',
       lastGlyphKey3: '',
+      bridgeRibbon,
+      lastRibbonKey: '',
     };
   };
 
@@ -1274,6 +1300,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
       sv.glyphMesh.material.dispose();
       sv.glyphMesh2?.material.dispose();
       sv.glyphMesh3?.material.dispose();
+      sv.bridgeRibbon?.forEach((sp) => sp.material.dispose());
       sv.foamRing?.material.dispose();
     }
     for (const mg of milestoneGates) {
@@ -1613,6 +1640,22 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer {
           sv.glyphMesh3.material.map = getGlyphTexture(l3, a3);
           sv.glyphMesh3.material.needsUpdate = true;
           sv.lastGlyphKey3 = k3;
+        }
+        if (sv.bridgeRibbon) {
+          const showRibbon = onThisBridge && prog < 3 && state.playerState !== 'Falling';
+          const labels = [getGlyph(s0), getGlyph(s1), getGlyph(s2)];
+          const rk = showRibbon ? `${labels.join('')}|${prog}` : 'hidden';
+          if (sv.lastRibbonKey !== rk) {
+            sv.lastRibbonKey = rk;
+            sv.bridgeRibbon.forEach((sp, i) => {
+              sp.visible = showRibbon;
+              if (!showRibbon) return;
+              sp.material.map = getGlyphTexture(labels[i], beatAccent(i));
+              sp.material.opacity = i < prog ? 0.55 : 1;
+              sp.material.needsUpdate = true;
+              sp.scale.setScalar(i === activeBeat ? 0.7 : 0.52);
+            });
+          }
         }
         // Keep s0 label synced cleanly
         const l1 = getGlyph(s0);
