@@ -205,9 +205,7 @@
 }
 
 .tobi-gp-focus {
-  outline: 3px solid var(--accent-jade) !important;
-  outline-offset: 3px;
-  box-shadow: 0 0 0 6px rgba(19, 122, 140, 0.22);
+  outline: none !important;
 }
 
 .tobi-mode-desc {
@@ -1078,4 +1076,63 @@
 }
 .tobi-next-goal strong {
   color: #137a8c;
+}
+
+/* ---------- Highlight states (no outlines) ----------
+   Hover / controller & keyboard focus = light-teal fill; pressed / done = solid jade like PLAY AGAIN.
+   The soft tint keeps the selected mode (solid jade .active) distinguishable from the focused one. */
+.tobi-btn:focus-visible {
+  outline: none;
+}
+.tobi-btn.secondary.tobi-gp-focus,
+.tobi-btn.secondary:focus-visible {
+  background: #bfe3e9;
+  border-color: #bfe3e9;
+  color: #0b4f5d;
+  transform: translateY(-1px);
+}
+@media (hover: hover) {
+  .tobi-btn.secondary:hover:not(:disabled) {
+    background: #bfe3e9;
+    border-color: #bfe3e9;
+    color: #0b4f5d;
+  }
+}
+.tobi-btn.secondary:active:not(:disabled),
+.tobi-btn.secondary.is-done:not(:disabled),
+.tobi-btn.active.tobi-gp-focus,
+.tobi-btn.active:focus-visible {
+  background: var(--accent-jade);
+  border-color: var(--accent-jade);
+  color: #fff;
+}
+.tobi-btn.primary-glow.tobi-gp-focus,
+.tobi-btn.primary-glow:focus-visible,
+.tobi-btn.primary-glow:active {
+  background: linear-gradient(135deg, #1fa3b8 0%, #137a8c 100%);
+  transform: translateY(-1px) scale(1.03);
+  box-shadow: 0 10px 26px rgba(19, 122, 140, 0.45);
+}
+.tobi-crossing-card.tobi-gp-focus {
+  background: rgba(19, 122, 140, 0.1);
+  border-color: var(--accent-jade);
+}
+input.tobi-gp-focus {
+  border-color: var(--accent-jade) !important;
+  background-color: rgba(19, 122, 140, 0.08);
+}
+input[type='range'].tobi-gp-focus {
+  background-color: transparent;
+  filter: drop-shadow(0 0 6px rgba(19, 122, 140, 0.55));
+}
+.tobi-swatch.tobi-gp-focus {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 3px #fffdf8, 0 0 0 5px var(--accent-jade);
+}
+.tobi-share-status {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-jade);
+  text-align: center;
 }

@@ -107,6 +107,7 @@ const BIOME_ACCENTS: Record<CrossingId, string> = {
 };
 
 const ICON_SHARE_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
+const ICON_CHECK_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 const ICON_MENU_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`;
 const ICON_PAUSE_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.6" height="11" rx="1.4"/><rect x="9.4" y="2.5" width="3.6" height="11" rx="1.4"/></svg>`;
 const ICON_LOCK_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.8"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`;
@@ -573,6 +574,7 @@ export function createScreenController(
                 ${inPlayables ? '' : `<button class="tobi-btn secondary tobi-icon-btn" id="btn-share-res" aria-label="Share" title="Share">${ICON_SHARE_SVG}</button>`}
                 <button class="tobi-btn secondary tobi-icon-btn" id="btn-hub-res" aria-label="Menu" title="Menu">${ICON_MENU_SVG}</button>
               </div>
+              <div class="tobi-share-status" id="share-status" role="status" hidden></div>
               <textarea class="tobi-share-fallback" id="share-fallback" readonly style="display:none;"></textarea>
             </div>
           </div>
@@ -610,12 +612,23 @@ export function createScreenController(
               box.focus();
               box.select();
             }
-            btn.textContent = 'COPY BELOW';
+            setShareStatus('Copy the text below');
+          };
+          const setShareStatus = (msg: string) => {
+            const status = root.querySelector<HTMLElement>('#share-status');
+            if (status) {
+              status.textContent = msg;
+              status.hidden = false;
+            }
           };
           if (navigator.clipboard?.writeText) {
             void navigator.clipboard.writeText(shareText).then(
               () => {
-                btn.textContent = 'COPIED!';
+                // Stay icon-sized: swap to a check and confirm in a caption below the row
+                btn.innerHTML = ICON_CHECK_SVG;
+                btn.classList.add('is-done');
+                btn.setAttribute('aria-label', 'Copied');
+                setShareStatus('Link copied');
               },
               () => {
                 showManualFallback();
