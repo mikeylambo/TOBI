@@ -16,13 +16,18 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://tobi-weld.vercel.app/art/key-art.jpg">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23f2ede2' stroke='%231e7f8c' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="preload" href="./fonts/font-0.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/font-1.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/font-2.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts/fonts.css">
+  <script>document.documentElement.classList.add('fonts-pending')</script>
   <title>TOBI</title>
   <style>
     html,body,#game{margin:0;width:100%;height:100%;overflow:hidden;background:#091820;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
     #game-canvas{display:block;width:100%;height:100%;touch-action:none}
     @keyframes splashPulse{0%,100%{box-shadow:0 10px 28px rgba(9,24,32,.42),0 0 0 0 rgba(255,253,248,.38)}50%{box-shadow:0 14px 34px rgba(9,24,32,.52),0 0 0 11px rgba(255,253,248,0)}}
     #boot-splash{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:radial-gradient(circle at 50% 45%,rgba(16,46,56,.36) 0%,rgba(9,24,32,.86) 100%),url('./art/key-art.jpg') center/cover no-repeat;opacity:1;visibility:visible;transition:opacity 520ms cubic-bezier(.22,1,.36,1),visibility 520ms linear;cursor:pointer}
+    html.fonts-pending #boot-splash *,html.fonts-pending #ui{visibility:hidden}
     #boot-splash.is-dismissed{opacity:0;visibility:hidden;pointer-events:none}
     #btn-splash-start{appearance:none;border:2px solid rgba(255,253,248,.85);background:rgba(19,122,140,.92);color:#fffdf8;font-family:'Outfit',system-ui,-apple-system,sans-serif;font-size:15px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;padding:15px 38px;border-radius:999px;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:splashPulse 2.2s ease-in-out infinite;transition:transform 140ms ease,background 140ms ease}
     #btn-splash-start:hover,#btn-splash-start:focus-visible{background:#188da1;transform:scale(1.04);outline:none}
@@ -44,7 +49,7 @@
   </div>
   <div id="game"><canvas id="game-canvas"></canvas></div>
   <div id="ui"></div>
-  <script type="module" src="/src/main.ts"></script>
+  <script type="module" src="/src/boot.ts"></script>
   <script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
