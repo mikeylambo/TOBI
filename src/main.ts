@@ -393,7 +393,7 @@ const stepFixedTick = (): { events: SimEvent[]; frame: InputFrame } => {
           maxCleanStreak: stAfter.maxCleanStreak,
           dailyDateKey: stAfter.crossingId === 'daily' ? activeDailyDateKey : undefined,
           usedExtendedWobble: runUsedExtendedWobble,
-          completedGoalLabels: newlyDone.map((g) => g.label),
+          completedGoalLabels: newlyDone.map((g) => g.short),
         });
         inputManager.clearTouch();
         engine.setPaused(true);
