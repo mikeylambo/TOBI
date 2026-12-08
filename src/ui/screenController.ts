@@ -150,8 +150,18 @@ export function createScreenController(
   let lastRenderedKey = '';
   let lastRenderedScreen: ScreenName | null = null;
   let focusedIndex = -1;
-  let calloutText = '';
-  let calloutTimer = 0;
+  // Side-feed callouts (gate, lantern, surge, …): each has its own timer and they stack at the
+  // right edge so the river and upcoming glyphs in the middle of the screen stay clear.
+  type CalloutKind = 'gate' | 'lantern' | 'surge' | 'bridge' | 'save' | 'shortcut' | 'clear';
+  interface Callout { id: number; text: string; kind: CalloutKind; timer: number; max: number }
+  const CALLOUT_LIMIT = 3;
+  let callouts: Callout[] = [];
+  let calloutSeq = 0;
+  let lastCalloutKey = '';
+  const pushCallout = (text: string, kind: CalloutKind, seconds: number): void => {
+    callouts.unshift({ id: ++calloutSeq, text, kind, timer: seconds, max: seconds });
+    if (callouts.length > CALLOUT_LIMIT) callouts.length = CALLOUT_LIMIT;
+  };
   let postSplashTip = '';
   let disconnectBanner = false;
   let runSummary: RunSummaryMeta | null = null;
@@ -981,14 +991,12 @@ export function createScreenController(
 
     for (const ev of events) {
       if (ev.type === 'COMPOSED_SAVE') {
-        calloutText = 'COMPOSED!';
-        calloutTimer = 0.75;
+        pushCallout('COMPOSED!', 'save', 1.1);
         postSplashTip = '';
       } else if (ev.type === 'LAND') {
         postSplashTip = '';
         if (ev.isShortcut) {
-          calloutText = 'SHORTCUT!';
-          calloutTimer = 0.75;
+          pushCallout('SHORTCUT!', 'shortcut', 1.1);
         }
       } else if (ev.type === 'SPLASH' && !save.onboarding.recoveredWobble) {
         if (ev.reason === 'mash') {
@@ -997,25 +1005,20 @@ export function createScreenController(
           postSplashTip = 'You can save a wobble — hit the next symbol cleanly before you slip.';
         }
       } else if (ev.type === 'LANTERN_COLLECT') {
-        calloutText = `LANTERN +${ev.bonus}!`;
-        calloutTimer = 0.85;
+        pushCallout(`LANTERN +${ev.bonus}`, 'lantern', 1.4);
       } else if (ev.type === 'BRIDGE_STEP' && ev.stepIndex === 3) {
-        calloutText = 'BRIDGE +300!';
-        calloutTimer = 0.8;
+        pushCallout('BRIDGE +300', 'bridge', 1.3);
       } else if (ev.type === 'SURGE_START') {
-        calloutText = 'SPIRIT SURGE ×2!';
-        calloutTimer = 1.1;
+        pushCallout('SPIRIT SURGE ×2', 'surge', 1.6);
       } else if (ev.type === 'MILESTONE_GATE') {
-        calloutText = `TORII GATE ${ev.gateIndex}!`;
-        calloutTimer = 1.1;
+        pushCallout(`TORII GATE ${ev.gateIndex}`, 'gate', 1.6);
       } else if (ev.type === 'VICTORY_LAND') {
-        calloutText = 'CROSSED!!';
-        calloutTimer = 1.2;
+        pushCallout('CROSSED!', 'clear', 1.6);
       }
     }
-    if (calloutTimer > 0) {
-      calloutTimer = Math.max(0, calloutTimer - dt);
-      if (calloutTimer === 0) calloutText = '';
+    if (callouts.length > 0) {
+      for (const co of callouts) co.timer -= dt;
+      callouts = callouts.filter((co) => co.timer > 0);
     }
 
     if (screen !== 'playing') {
@@ -1161,7 +1164,7 @@ export function createScreenController(
               <button class="tobi-pause-btn" id="hud-pause-btn" aria-label="Pause">${ICON_PAUSE_SVG}</button>
             </div>
           </div>
-          <div class="tobi-callout" id="hud-callout" style="opacity:0;"></div>
+          <div class="tobi-callout-feed" id="hud-callouts" aria-live="polite"></div>
           <div class="tobi-tip" id="hud-tip" style="display:none;"></div>
           <div class="tobi-touch-dock" id="hud-touch-dock" style="display:none;">
             <div class="tobi-diamond">
@@ -1231,10 +1234,28 @@ export function createScreenController(
       flowEl.textContent = state.surgeActive ? 'SURGE ×2' : `×${state.flowMultiplier}`;
     }
 
-    const calloutEl = root.querySelector<HTMLElement>('#hud-callout');
-    if (calloutEl) {
-      calloutEl.style.opacity = calloutText ? '1' : '0';
-      if (calloutText) calloutEl.textContent = calloutText;
+    const feedEl = root.querySelector<HTMLElement>('#hud-callouts');
+    if (feedEl) {
+      // Diff by id so callouts already on screen keep their position and don't replay the slide-in
+      const key = callouts.map((co) => `${co.id}${co.timer < 0.3 ? 'o' : ''}`).join(',');
+      if (key !== lastCalloutKey) {
+        lastCalloutKey = key;
+        const live = new Set(callouts.map((co) => String(co.id)));
+        feedEl.querySelectorAll<HTMLElement>('.tobi-callout').forEach((el) => {
+          if (!live.has(el.dataset.id ?? '')) el.remove();
+        });
+        callouts.forEach((co, idx) => {
+          let el = feedEl.querySelector<HTMLElement>(`.tobi-callout[data-id="${co.id}"]`);
+          if (!el) {
+            el = document.createElement('div');
+            el.className = `tobi-callout ${co.kind}`;
+            el.dataset.id = String(co.id);
+            el.textContent = co.text;
+          }
+          el.classList.toggle('out', co.timer < 0.3);
+          if (feedEl.children[idx] !== el) feedEl.insertBefore(el, feedEl.children[idx] ?? null);
+        });
+      }
     }
 
     const tipEl = root.querySelector<HTMLElement>('#hud-tip');
